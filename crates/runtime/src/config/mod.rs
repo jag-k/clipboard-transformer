@@ -1,6 +1,7 @@
 mod defaults;
 mod paths;
 mod schema;
+mod secrets;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -24,13 +25,14 @@ pub use schema::{
     json_schema, json_schema_pretty, json_schema_pretty_with_plugins, plugin_schema_contributions,
     PluginRuleSchemaContribution,
 };
+pub use secrets::SecretResolution;
 
 use crate::groups::GroupPolicy;
 use ct_core::{is_registered_rule_type, AppMode, RawRule, RuleEngine};
 
 pub use ct_config::{
     AppConfig, ConfigDocument, ConfigFormat, EditorConfig, GroupDescriptor, GroupImport,
-    GroupStatus, IgnoreImportedGroups, NotificationConfig, ShellConfig,
+    GroupStatus, IgnoreImportedGroups, NotificationConfig, OnePasswordConfig, ShellConfig,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -63,6 +65,8 @@ pub struct ConfigLoadOptions {
     /// types are kept for later plugin-side validation instead of being
     /// dropped as unknown.
     pub known_rule_types: BTreeSet<String>,
+    /// How complete secret-reference values in local authored files resolve.
+    pub secrets: SecretResolution,
 }
 
 impl Default for ConfigLoadOptions {
@@ -71,6 +75,7 @@ impl Default for ConfigLoadOptions {
             state_dir: None,
             refresh_url_imports: true,
             known_rule_types: BTreeSet::new(),
+            secrets: SecretResolution::Host,
         }
     }
 }
@@ -136,6 +141,11 @@ pub enum ConfigWarning {
         id: String,
         source: PathBuf,
     },
+    /// A file reached through a URL import holds secret references. They stay
+    /// literal text: remote configuration never reads local secrets.
+    RemoteSecretReference {
+        source: PathBuf,
+    },
 }
 
 impl fmt::Display for ConfigWarning {
@@ -186,6 +196,11 @@ impl fmt::Display for ConfigWarning {
                 "import {} ignores group {id:?}, but that group is not used by the imported subtree",
                 source.display()
             ),
+            Self::RemoteSecretReference { source } => write!(
+                formatter,
+                "secret references in URL import {} are kept as text; only local files resolve secrets",
+                source.display()
+            ),
         }
     }
 }
@@ -217,6 +232,26 @@ pub fn load_config_with_options(
     match ConfigFormat::from_path(path)? {
         ConfigFormat::Yaml => load_yaml(path, &options),
         ConfigFormat::Toml => load_toml(path, &options),
+    }
+}
+
+/// Reads `config.onepassword` from the root config file alone, without
+/// expanding imports or resolving anything. A missing file has none.
+pub fn read_onepassword_config(path: impl AsRef<Path>) -> Result<Option<OnePasswordConfig>> {
+    let path = path.as_ref();
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+    };
+    match ConfigFormat::from_path(path)? {
+        ConfigFormat::Yaml => secrets::yaml_onepassword(
+            &serde_norway::from_str(&text)
+                .with_context(|| format!("parse YAML {}", path.display()))?,
+        ),
+        ConfigFormat::Toml => secrets::toml_onepassword(
+            &toml::from_str(&text).with_context(|| format!("parse TOML {}", path.display()))?,
+        ),
     }
 }
 
@@ -666,6 +701,20 @@ impl LoadContext {
             self.warnings.push(warning);
         }
     }
+
+    /// Whether the file on top of `stack` is local and was not reached
+    /// through a URL import.
+    fn is_local(&self, stack: &VecDeque<PathBuf>) -> bool {
+        !stack.iter().any(|path| self.remote_sources.contains(path))
+    }
+
+    fn record_secrets(&mut self, outcome: secrets::Outcome, path: &Path) {
+        if matches!(outcome, secrets::Outcome::KeptRemote) {
+            self.warn(ConfigWarning::RemoteSecretReference {
+                source: path.to_path_buf(),
+            });
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -831,12 +880,22 @@ fn load_yaml_value(
     stack.push_back(path.clone());
     sources.insert(path.clone());
     let text = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    let value: YamlValue =
+    let mut value: YamlValue =
         serde_norway::from_str(&text).with_context(|| format!("parse YAML {}", path.display()))?;
     if stack.len() == 1 {
         context.import_refresh_interval = extract_import_refresh_interval(&value);
         context.shell_policy = extract_yaml_shell_policy(&value)?;
+        if context.options.secrets == SecretResolution::Host {
+            crate::secrets::configure_host(secrets::yaml_onepassword(&value)?.as_ref());
+        }
     }
+    let outcome = secrets::resolve_yaml(
+        &mut value,
+        &path,
+        context.is_local(stack),
+        &context.options.secrets,
+    )?;
+    context.record_secrets(outcome, &path);
     let expanded = expand_yaml_imports(
         value,
         path.parent().unwrap_or(Path::new(".")),
@@ -1654,9 +1713,12 @@ fn load_toml_document(
     stack.push_back(path.clone());
     sources.insert(path.clone());
     let text = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    let value: toml::Value =
+    let mut value: toml::Value =
         toml::from_str(&text).with_context(|| format!("parse TOML {}", path.display()))?;
     if stack.len() == 1 {
+        if context.options.secrets == SecretResolution::Host {
+            crate::secrets::configure_host(secrets::toml_onepassword(&value)?.as_ref());
+        }
         context.import_refresh_interval = extract_toml_import_refresh_interval(&value);
         context.shell_policy = value
             .get("config")
@@ -1667,6 +1729,13 @@ fn load_toml_document(
             .context("invalid config.shell")?
             .unwrap_or_default();
     }
+    let outcome = secrets::resolve_toml(
+        &mut value,
+        &path,
+        context.is_local(stack),
+        &context.options.secrets,
+    )?;
+    context.record_secrets(outcome, &path);
     let document = toml_document_from_value(
         value,
         path.parent().unwrap_or(Path::new(".")),

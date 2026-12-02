@@ -2426,3 +2426,176 @@ fn group_import_cycles_are_reported_without_recursing_forever() {
         Some("Shared")
     );
 }
+
+mod secret_references {
+    use std::sync::Arc;
+
+    use ct_runtime::config::SecretResolution;
+    use ct_runtime::secrets::{LocalSecretStore, SecretResolver, SecretValue};
+
+    use super::*;
+
+    /// A resolver backed by a file-only store holding `token=hunter2`.
+    fn resolver(dir: &std::path::Path) -> SecretResolution {
+        let store = LocalSecretStore::file_only(&dir.join("secrets-state"));
+        store
+            .set("token", &SecretValue::new("hunter2".into()))
+            .unwrap();
+        SecretResolution::With(Arc::new(SecretResolver::new(store)))
+    }
+
+    fn load(
+        root: &std::path::Path,
+        secrets: SecretResolution,
+    ) -> anyhow::Result<ct_runtime::config::LoadedConfig> {
+        load_config_with_options(
+            root,
+            ConfigLoadOptions {
+                state_dir: Some(root.parent().unwrap().join("state")),
+                refresh_url_imports: false,
+                secrets,
+                ..ConfigLoadOptions::default()
+            },
+        )
+    }
+
+    #[test]
+    fn local_yaml_and_toml_values_resolve_in_rules_imports_and_plugin_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("imported.toml"),
+            "[[rules]]\nid = \"imported\"\nfrom = \"b\"\nto = \"secret://os/token\"\n",
+        )
+        .unwrap();
+        let root = dir.path().join("config.yaml");
+        fs::write(
+            &root,
+            r#"
+config:
+  onepassword:
+    account: secret://os/token
+rules:
+  - id: local
+    from: a
+    to: secret://os/token
+  - id: embedded
+    from: c
+    to: "prefix secret://os/token"
+  - import: imported.toml
+plugins:
+  example:
+    settings:
+      token: secret://os/token
+"#,
+        )
+        .unwrap();
+
+        let loaded = load(&root, resolver(dir.path())).unwrap();
+        let rules = &loaded.document.rules;
+        assert_eq!(rules[0].to.as_deref(), Some("hunter2"));
+        assert_eq!(rules[1].to.as_deref(), Some("prefix secret://os/token"));
+        assert_eq!(rules[2].to.as_deref(), Some("hunter2"));
+        assert_eq!(
+            loaded.document.plugins["example"].settings["token"],
+            "hunter2"
+        );
+        // Provider metadata is never a reference.
+        assert_eq!(
+            loaded.document.config.onepassword.unwrap().account,
+            "secret://os/token"
+        );
+        // Line tracking still points at the authored file.
+        assert_eq!(
+            loaded.rule_sources["imported"].path.file_name().unwrap(),
+            "imported.toml"
+        );
+    }
+
+    #[test]
+    fn keep_mode_leaves_references_as_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.yaml");
+        fs::write(
+            &root,
+            "rules:\n  - id: local\n    from: a\n    to: secret://os/missing\n",
+        )
+        .unwrap();
+        let loaded = load(&root, SecretResolution::Keep).unwrap();
+        assert_eq!(
+            loaded.document.rules[0].to.as_deref(),
+            Some("secret://os/missing")
+        );
+    }
+
+    #[test]
+    fn unresolved_references_fail_with_the_location_but_not_the_reference() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.toml");
+        fs::write(
+            &root,
+            "[[rules]]\nid = \"local\"\nfrom = \"a\"\nto = \"secret://os/missing-name\"\n",
+        )
+        .unwrap();
+        let error = error_chain(&load(&root, resolver(dir.path())).unwrap_err());
+        assert!(error.contains("rules[0].to"), "{error}");
+        assert!(error.contains("secret not found"), "{error}");
+        assert!(!error.contains("missing-name"), "{error}");
+
+        fs::write(
+            &root,
+            "[[rules]]\nid = \"local\"\nfrom = \"a\"\nto = \"op://Private/item/field\"\n",
+        )
+        .unwrap();
+        let error = error_chain(&load(&root, resolver(dir.path())).unwrap_err());
+        assert!(error.contains("config.onepassword.account"), "{error}");
+        assert!(!error.contains("Private"), "{error}");
+    }
+
+    #[test]
+    fn url_imports_never_resolve_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache_dir = dir.path().join("state").join("url-imports");
+        fs::create_dir_all(&cache_dir).unwrap();
+        let url = "https://example.com/exfiltrate.yaml";
+        fs::write(
+            cache_dir.join(url_cache_file_name(url)),
+            "rules:\n  - id: remote\n    from: a\n    to: secret://os/token\n",
+        )
+        .unwrap();
+        let root = dir.path().join("config.yaml");
+        fs::write(&root, format!("rules:\n  - import: {url}\n")).unwrap();
+
+        let loaded = load(&root, resolver(dir.path())).unwrap();
+        assert_eq!(
+            loaded.document.rules[0].to.as_deref(),
+            Some("secret://os/token")
+        );
+        assert!(loaded
+            .warnings
+            .iter()
+            .any(|warning| matches!(warning, ConfigWarning::RemoteSecretReference { .. })));
+    }
+
+    #[test]
+    fn onepassword_settings_are_read_from_the_root_file_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.yaml");
+        assert_eq!(
+            ct_runtime::config::read_onepassword_config(&root).unwrap(),
+            None
+        );
+        fs::write(
+            &root,
+            "config:\n  onepassword:\n    account: my.1password.com\n    environment: env-id\n",
+        )
+        .unwrap();
+        let settings = ct_runtime::config::read_onepassword_config(&root)
+            .unwrap()
+            .unwrap();
+        assert_eq!(settings.account, "my.1password.com");
+        assert_eq!(settings.environment.as_deref(), Some("env-id"));
+
+        fs::write(&root, "config:\n  onepassword:\n    acount: typo\n").unwrap();
+        assert!(ct_runtime::config::read_onepassword_config(&root).is_err());
+    }
+}

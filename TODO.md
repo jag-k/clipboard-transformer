@@ -19,15 +19,12 @@ release notes rather than this file.
 
 ## Runtime and tooling
 
-- [ ] Add an optional, provider-based secret-resolution boundary. The first
-  increment is complete `op://` resolution in `.env` and authored configuration,
-  configured 1Password Environments, and application-local `secret://os/`
-  references backed by the native credential store. The accepted design leaves
-  room for later Bitwarden Secrets Manager, Infisical, Vault/OpenBao, Consul KV,
-  and AWS Secrets Manager providers; use the
-  [1Password integration plan](.agents/plans/onepassword-integration.md). Port
-  the official SDKs' desktop IPC transport to Rust; do not invoke the `op` CLI,
-  add a Go bridge, or adopt an unofficial Rust SDK.
+- [ ] Pass the remaining 1Password delivery gates in the
+  [integration plan](.agents/plans/onepassword-integration.md): a live check on
+  macOS x86_64, Windows, and Linux with the current 1Password app, the
+  authorization prompt and lock/revocation behavior of the packaged binary,
+  desktop reload coverage, and a size and startup RSS measurement against a
+  build without the `onepassword` feature.
 - [ ] Add a configuration option to disable automatic config hot reload,
   including filesystem watches and periodic import polling, while keeping
   explicit manual reload available.

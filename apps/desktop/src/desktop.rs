@@ -175,6 +175,7 @@ pub fn run() -> Result<()> {
         state_dir: Some(paths.state_dir.clone()),
         refresh_url_imports: true,
         known_rule_types: catalog.known_rule_types(),
+        secrets: Default::default(),
     };
     let mut loaded = match load_config_with_options(&config_path, load_options.clone()) {
         Ok(loaded) => loaded,

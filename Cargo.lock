@@ -1064,6 +1064,7 @@ dependencies = [
  "glob",
  "keyring-core",
  "libc",
+ "libloading",
  "log",
  "notify",
  "schemars",

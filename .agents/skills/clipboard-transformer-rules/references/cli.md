@@ -15,7 +15,7 @@ uses the same config-source contract:
 | `config check [config source]` | file, inline, or system | Load, expand, compile, and report config issues. |
 | `config schema --output <path>` | plugin-aware by default | Write JSON Schema; `--no-plugins` excludes plugin variants. |
 | `rules list [config source]` | file, inline, or system | List known rule types and their availability. |
-| `rules view effective [config source]` | file, inline, or system | Print normalized diagnostics as JSON or YAML. |
+| `rules view effective [config source]` | file, inline, or system | Print normalized diagnostics as JSON or YAML; secret references stay unresolved. |
 | `transform [config source]` | file, inline, or system | Transform the current clipboard once. |
 | `transform --preview [config source]` | file, inline, or system | Show the current clipboard result without writing it. |
 | `transform - --config-file <path>` | file path | Transform UTF-8 stdin to stdout. |
@@ -26,7 +26,7 @@ uses the same config-source contract:
 | `groups enable <id>` | config, file, inline, or system | Persist a group as enabled; the id may be unused by rules so far. |
 | `groups disable <id>` | config, file, inline, or system | Persist a group as disabled; the id may be unused by rules so far. |
 | `clipboard inspect` | system config/state | Describe the persisted latest item or explicitly read the clipboard. |
-| `doctor` | system paths | Print platform capabilities and path diagnostics. |
+| `doctor` | system paths | Print platform capabilities, path diagnostics, `secret_store=`, and `onepassword=`. |
 | `secrets set <name>` | none | Store a secret read without echo (or from stdin) for `secret://os/<name>`. |
 | `secrets delete <name>` | none | Delete a stored secret. |
 | `secrets list` | none | List secret names and stores; never prints values. |

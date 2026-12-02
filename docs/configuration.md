@@ -204,7 +204,8 @@ as disabled.
 ## Environment
 
 An optional `.env` beside the active config is loaded on every platform and
-hot-reloaded by the desktop app. Existing process values win over `.env`.
+hot-reloaded by the desktop app. Existing process values win over `.env`, and
+`.env` wins over a configured [1Password Environment](#1password).
 Unix GUI launches first sample the default shell as a non-interactive login
 shell, then overlay `.env`, then the original GUI environment.
 
@@ -212,8 +213,13 @@ Use `.env` for plugin settings such as `${GITLAB_TOKEN}`. Do not commit secrets.
 
 ### Secrets
 
-Keep secret values out of `.env` with a secret reference. A `.env` value that is
-exactly `secret://os/<name>` is replaced by the secret stored under that name:
+Keep secret values out of `.env` and the config with a secret reference. A
+value that is exactly a reference is replaced by the secret in memory:
+
+- `secret://os/<name>` is a secret this app stores in the macOS Keychain,
+  Windows Credential Manager, or Linux Secret Service;
+- `op://vault/item/field` is a 1Password secret, read through the 1Password
+  desktop app.
 
 ```sh
 clipboard-transformer secrets set gitlab-token
@@ -222,20 +228,64 @@ clipboard-transformer secrets set gitlab-token
 ```sh
 # .env
 GITLAB_TOKEN=secret://os/gitlab-token
+JIRA_TOKEN=op://Private/Jira/credential
 ```
 
-Secrets live in the macOS Keychain, Windows Credential Manager, or the Linux
-Secret Service. When none is available, for example in a Flatpak sandbox
+References also work as complete string values in the YAML or TOML you write,
+including plugin settings and rules in local imports:
+
+```yaml
+plugins:
+  gitlab:
+    settings:
+      token: op://Private/GitLab/token
+```
+
+Only local files resolve secrets. A file loaded from a URL import, or imported
+by one, keeps its references as text and the config reports a warning, so a
+remote rule can never read your secrets. `import` values and
+`config.onepassword` are never references.
+
+When no native credential store is available, for example in a Flatpak sandbox
 without Secret Service access, `secrets set` says so and keeps the value in a
 file readable only by you in the state directory. `secrets list` shows names
-and locations; no command prints a value.
+and locations; no command prints a value. `rules view` and `groups` commands
+show references, not values.
 
-Only a complete value is a reference: `prefix secret://os/x` stays literal. A
-value that starts with `secret://` but names an unknown provider or a missing
-secret is an error, never passed through as text. 1Password `op://` references
-are recognized but not supported yet. An unresolved reference stops startup or
-a CLI command with the variable name and reason; a desktop reload keeps the
-previous environment and rules.
+Only a complete value is a reference: `prefix secret://os/x` stays literal.
+This also applies to rule text, so a literal value that starts with `op://` or
+`secret://` cannot be written as is. A value that starts with `secret://` but
+names an unknown provider, or any reference that does not resolve, is an error
+naming the variable or config location, never passed through as text. It stops
+startup or a CLI command; a desktop reload keeps the previous environment and
+rules.
+
+#### 1Password
+
+Name your 1Password account in the root config to use `op://` references:
+
+```yaml
+config:
+  onepassword:
+    # Account name or UUID, as shown in the 1Password sidebar.
+    account: my.1password.com
+    # Optional: an Environment from Developer > Environments.
+    environment: Clipboard Transformer
+```
+
+Turn on **Settings > Developer > Integrate with other apps** in 1Password. The
+first lookup asks you in 1Password to allow Clipboard Transformer; no password,
+token, or `op` CLI is involved. Nothing contacts 1Password until a reference or
+an Environment needs it.
+
+The Environment's variables join the effective environment below `.env`: a
+variable that `.env` also declares keeps its `.env` value. Editing the config
+or `.env`, or an explicit desktop Reload, reads the Environment and references
+again; nothing polls 1Password in the background.
+
+`clipboard-transformer doctor` reports whether the 1Password app is installed.
+The Flatpak build cannot reach the 1Password app and does not support `op://`
+references or Environments.
 
 ## Validate changes
 

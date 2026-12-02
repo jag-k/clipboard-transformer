@@ -16,6 +16,15 @@ The format is based on [Keep a Changelog], and this project follows
   Linux Secret Service, with an explicit private-file fallback when none is
   available. An unresolved reference is reported by variable name and never
   passed through as text.
+- **1Password:** Resolve `op://vault/item/field` references in `.env` and load
+  a 1Password Environment through the 1Password desktop app, after naming the
+  account in `config.onepassword`. No `op` CLI or token is needed; 1Password
+  asks you once to allow Clipboard Transformer. Not available in the Flatpak
+  build.
+- **Secrets in the config:** A complete string value in your YAML or TOML,
+  including plugin settings, may be a `secret://os/` or `op://` reference.
+  Files from URL imports never resolve references, and `rules view` shows
+  references rather than values.
 
 ### Changed
 

@@ -11,18 +11,24 @@
 //!
 //! - `secret://os/<name>`: an application-local secret in the operating
 //!   system credential store, managed with `clipboard-transformer secrets`.
-//! - `op://vault/item/field`: a 1Password secret reference. It is recognized
-//!   so it is never passed through as a literal, but the 1Password provider is
-//!   not available yet.
+//! - `op://vault/item/field`: a 1Password secret reference, resolved through
+//!   the 1Password desktop app for the account in `config.onepassword`.
 //!
 //! See `.agents/plans/onepassword-integration.md` for the accepted design.
 
+#[cfg(feature = "onepassword")]
+mod onepassword;
 mod store;
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::{Arc, Mutex, OnceLock};
 
+use ct_config::OnePasswordConfig;
 use zeroize::Zeroizing;
 
+#[cfg(feature = "onepassword")]
+use onepassword::OnePasswordProvider;
 pub use store::{LocalSecretStore, SecretBackend, StoredSecret};
 
 /// Scheme prefix of the provider-neutral reference envelope.
@@ -122,8 +128,12 @@ pub enum SecretErrorKind {
     InvalidName,
     /// `secret://<provider>/` names a provider this build does not know.
     UnknownProvider,
-    /// The provider is recognized but not available in this build.
+    /// An `op://` reference without `config.onepassword`.
+    ProviderNotConfigured,
+    /// The provider is recognized but cannot be reached.
     ProviderUnavailable,
+    /// The provider answered with an error.
+    ProviderFailure,
     /// The store has no secret with that name.
     NotFound,
     /// The credential store could not be reached or refused access.
@@ -140,8 +150,12 @@ impl SecretErrorKind {
                 "invalid secret name (use 1-128 ASCII letters, digits, '.', '_', or '-')"
             }
             Self::UnknownProvider => "unknown secret provider (supported: secret://os/<name>)",
-            Self::ProviderUnavailable => "1Password secret references are not supported yet",
-            Self::NotFound => "secret not found; add it with `clipboard-transformer secrets set`",
+            Self::ProviderNotConfigured => {
+                "op:// references need config.onepassword.account in the root config"
+            }
+            Self::ProviderUnavailable => "the 1Password desktop integration is unavailable",
+            Self::ProviderFailure => "1Password reported an error",
+            Self::NotFound => "secret not found",
             Self::StoreUnavailable => "the credential store is unavailable or denied access",
             Self::StoreFailure => "the credential store failed",
         }
@@ -186,24 +200,197 @@ impl std::error::Error for SecretError {}
 
 /// Resolves references with the host's providers.
 pub struct SecretResolver {
-    local: LocalSecretStore,
+    local: LocalSource,
+    onepassword: Option<OnePasswordSettings>,
+}
+
+enum LocalSource {
+    Store(LocalSecretStore),
+    /// The host store in the resolved state directory, opened on first use.
+    Host,
+}
+
+struct OnePasswordSettings {
+    config: OnePasswordConfig,
+    provider: OnePasswordProvider,
 }
 
 impl SecretResolver {
+    /// A resolver for local secrets only.
     pub fn new(local: LocalSecretStore) -> Self {
-        Self { local }
+        Self {
+            local: LocalSource::Store(local),
+            onepassword: None,
+        }
+    }
+
+    fn host(onepassword: Option<&OnePasswordConfig>) -> Self {
+        Self {
+            local: LocalSource::Host,
+            onepassword: onepassword.map(|config| OnePasswordSettings {
+                provider: OnePasswordProvider::new(config.account.clone()),
+                config: config.clone(),
+            }),
+        }
+    }
+
+    fn local(&self) -> Result<&LocalSecretStore, SecretError> {
+        match &self.local {
+            LocalSource::Store(store) => Ok(store),
+            LocalSource::Host => host_local_store(),
+        }
     }
 
     pub fn resolve(&self, reference: &SecretReference) -> Result<SecretValue, SecretError> {
-        match reference {
-            SecretReference::Local(name) => self
-                .local
-                .get(name)?
-                .ok_or_else(|| SecretError::new(SecretErrorKind::NotFound)),
-            SecretReference::OnePassword(_) => {
-                Err(SecretError::new(SecretErrorKind::ProviderUnavailable))
+        self.resolve_all(std::slice::from_ref(reference))
+            .pop()
+            .expect("one result per reference")
+    }
+
+    /// Resolves references in order, one result each. All `op://`
+    /// references go to 1Password in a single request.
+    pub fn resolve_all(
+        &self,
+        references: &[SecretReference],
+    ) -> Vec<Result<SecretValue, SecretError>> {
+        let onepassword_references = references
+            .iter()
+            .filter_map(|reference| match reference {
+                SecretReference::OnePassword(reference) => Some(reference.as_str()),
+                SecretReference::Local(_) => None,
+            })
+            .collect::<Vec<_>>();
+        let mut onepassword = if onepassword_references.is_empty() {
+            Ok(BTreeMap::new())
+        } else {
+            match &self.onepassword {
+                Some(settings) => settings.provider.resolve_all(&onepassword_references),
+                None => Err(SecretError::new(SecretErrorKind::ProviderNotConfigured)),
             }
+        };
+        references
+            .iter()
+            .map(|reference| match reference {
+                SecretReference::Local(name) => self.local()?.get(name)?.ok_or_else(|| {
+                    SecretError::with_context(
+                        SecretErrorKind::NotFound,
+                        "add it with `clipboard-transformer secrets set`",
+                    )
+                }),
+                SecretReference::OnePassword(reference) => match &mut onepassword {
+                    Ok(results) => results
+                        .get(reference)
+                        .cloned()
+                        .unwrap_or_else(|| Err(SecretError::new(SecretErrorKind::ProviderFailure))),
+                    Err(error) => Err(error.clone()),
+                },
+            })
+            .collect()
+    }
+
+    /// The configured 1Password Environment's variables, or `None` when no
+    /// Environment is configured.
+    pub fn environment(&self) -> Option<Result<Vec<(String, SecretValue)>, SecretError>> {
+        let settings = self.onepassword.as_ref()?;
+        let environment = settings.config.environment.as_deref()?;
+        Some(settings.provider.environment(environment))
+    }
+
+    fn has_onepassword(&self, config: Option<&OnePasswordConfig>) -> bool {
+        self.onepassword.as_ref().map(|settings| &settings.config) == config
+    }
+}
+
+static HOST_RESOLVER: Mutex<Option<Arc<SecretResolver>>> = Mutex::new(None);
+
+/// The host's resolver for the current `config.onepassword` settings.
+pub fn host_resolver() -> Arc<SecretResolver> {
+    let mut host = HOST_RESOLVER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    host.get_or_insert_with(|| Arc::new(SecretResolver::host(None)))
+        .clone()
+}
+
+/// Applies the root config's `config.onepassword`. An unchanged setting keeps
+/// the existing 1Password client, so a reload does not prompt again.
+pub fn configure_host(onepassword: Option<&OnePasswordConfig>) {
+    let mut host = HOST_RESOLVER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if host
+        .as_ref()
+        .is_some_and(|resolver| resolver.has_onepassword(onepassword))
+    {
+        return;
+    }
+    *host = Some(Arc::new(SecretResolver::host(onepassword)));
+}
+
+/// The host's local store, opened on first use so configuration without
+/// `secret://os/` references never touches the credential store.
+fn host_local_store() -> Result<&'static LocalSecretStore, SecretError> {
+    static STORE: OnceLock<Option<LocalSecretStore>> = OnceLock::new();
+    STORE
+        .get_or_init(|| {
+            crate::config::ConfigPaths::resolve()
+                .ok()
+                .map(|paths| LocalSecretStore::open(&paths.state_dir))
+        })
+        .as_ref()
+        .ok_or_else(|| {
+            SecretError::with_context(
+                SecretErrorKind::StoreUnavailable,
+                "cannot resolve the state directory",
+            )
+        })
+}
+
+/// The 1Password desktop integration as `doctor` reports it, without
+/// contacting the app.
+pub fn onepassword_status() -> &'static str {
+    #[cfg(feature = "onepassword")]
+    {
+        if crate::platform::environment::running_in_flatpak() {
+            "unsupported-in-flatpak"
+        } else if onepassword::library_installed() {
+            "app-installed"
+        } else {
+            "app-not-found"
         }
+    }
+    #[cfg(not(feature = "onepassword"))]
+    {
+        "not-built"
+    }
+}
+
+/// Stand-in when the build has no 1Password support.
+#[cfg(not(feature = "onepassword"))]
+struct OnePasswordProvider;
+
+#[cfg(not(feature = "onepassword"))]
+impl OnePasswordProvider {
+    fn new(_account: String) -> Self {
+        Self
+    }
+
+    fn unavailable() -> SecretError {
+        SecretError::with_context(
+            SecretErrorKind::ProviderUnavailable,
+            "this build has no 1Password support",
+        )
+    }
+
+    fn resolve_all(
+        &self,
+        _references: &[&str],
+    ) -> Result<BTreeMap<String, Result<SecretValue, SecretError>>, SecretError> {
+        Err(Self::unavailable())
+    }
+
+    fn environment(&self, _environment: &str) -> Result<Vec<(String, SecretValue)>, SecretError> {
+        Err(Self::unavailable())
     }
 }
 

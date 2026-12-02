@@ -10,19 +10,19 @@ users, scripts, diagnostics, and integrations.
 | Command | Purpose |
 | --- | --- |
 | `paths` | Print resolved config, plugin, state, cache, and app paths. |
-| `doctor` | Print platform capability and path diagnostics. |
+| `doctor` | Print platform capability and path diagnostics, including the secret store and whether the 1Password app is installed. |
 | `config init [--config-file path]` | Create starter YAML and its schema without overwriting an existing config. |
 | `config check [config source]` | Expand imports, discover plugins, compile rules, and report issues. |
 | `config schema` | Print or write built-in and plugin-aware JSON Schema. |
 | `rules list [config source] [--available-only]` | List known built-in, native shell, and plugin rule types. |
-| `rules view effective [config source] [--format json\|yaml]` | Print normalized rules, warnings, and source locations. |
+| `rules view effective [config source] [--format json\|yaml]` | Print normalized rules, warnings, and source locations. Secret references are shown, not resolved. |
 | `clipboard inspect` | Describe the persisted latest item or explicitly read the current clipboard. |
 | `clipboard watch [--format text\|jsonl] [--transform[=both\|transformed-only]]` | Observe clipboard changes without writing to the clipboard. |
 | `transform [config source]` | Transform the current clipboard once and write the result back. |
 | `transform --preview [config source]` | Show the current clipboard transformation without writing it. `--dry-run` is an alias. |
 | `transform - [config source] [--input-format value]` | Read UTF-8 stdin and write only the final text to stdout. |
 | `plugin ...` | Install, inspect, diagnose, list, or reload plugins. |
-| `secrets set\|delete\|list` | Manage application-local secrets for `secret://os/<name>` references in `.env`. |
+| `secrets set\|delete\|list` | Manage application-local secrets for `secret://os/<name>` references in `.env` and the config. |
 
 Run `clipboard-transformer <command> --help` for complete option details.
 

@@ -887,6 +887,7 @@ mod tests {
             state_dir: Some(temp.path().join("state")),
             refresh_url_imports: true,
             known_rule_types: BTreeSet::new(),
+            secrets: Default::default(),
         };
         fs::create_dir_all(options.state_dir.as_ref().unwrap()).unwrap();
         let loaded = load_config_with_options(&config_path, options.clone()).unwrap();
@@ -996,6 +997,7 @@ mod tests {
             state_dir: Some(state_dir),
             refresh_url_imports: true,
             known_rule_types: BTreeSet::new(),
+            secrets: Default::default(),
         };
         let loaded = load_config_with_options(&config_path, options.clone()).unwrap();
         let document_fingerprint = config_fingerprint(&loaded.document).unwrap();

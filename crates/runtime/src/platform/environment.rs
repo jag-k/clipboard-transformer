@@ -13,9 +13,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 
-use crate::secrets::{
-    LocalSecretStore, SecretError, SecretErrorKind, SecretReference, SecretResolver, SecretValue,
-};
+use crate::secrets::{SecretError, SecretReference, SecretResolver, SecretValue};
 
 static DOTENV: OnceLock<RwLock<DotenvSnapshot>> = OnceLock::new();
 static ENVIRONMENT_REVISION: AtomicU64 = AtomicU64::new(0);
@@ -37,6 +35,11 @@ pub struct DotenvReport {
     /// Entries whose secret reference did not resolve. While any exist, the
     /// previous `.env` snapshot stays active.
     pub secret_errors: Vec<DotenvSecretError>,
+    /// Variables imported from the configured 1Password Environment.
+    pub environment_count: usize,
+    /// Why the configured 1Password Environment could not be read, or why
+    /// `config.onepassword` itself is invalid. Keeps the previous snapshot.
+    pub environment_error: Option<String>,
 }
 
 /// A `.env` entry whose secret reference could not be resolved. It names the
@@ -50,6 +53,9 @@ pub struct DotenvSecretError {
 impl DotenvReport {
     /// An error describing unresolved secret references, if there are any.
     pub fn secret_failure(&self) -> Option<anyhow::Error> {
+        if let Some(error) = &self.environment_error {
+            return Some(anyhow::anyhow!("{error}"));
+        }
         if self.secret_errors.is_empty() {
             return None;
         }
@@ -753,20 +759,32 @@ pub fn load_dotenv_for_config(config_path: &Path) -> (DotenvReport, bool) {
     let path = dotenv_path(config_path);
     let present = path.exists();
     let mut read = read_dotenv(&path);
-    let secrets = resolve_dotenv_secrets(&mut read.values, &|reference| {
-        secret_resolver()?.resolve(reference)
+    let (resolver, config_error) = match crate::config::read_onepassword_config(config_path) {
+        Ok(onepassword) => {
+            crate::secrets::configure_host(onepassword.as_ref());
+            (crate::secrets::host_resolver(), None)
+        }
+        Err(error) => (crate::secrets::host_resolver(), Some(format!("{error:#}"))),
+    };
+    let secrets = resolve_dotenv_secrets(&mut read.values, &|references| {
+        resolver.resolve_all(references)
     });
+    let (environment_count, environment_error) = match config_error {
+        Some(error) => (0, Some(error)),
+        None => merge_onepassword_environment(&mut read.values, &resolver),
+    };
     let next = DotenvSnapshot {
         path: path.clone(),
         values: read.values,
     };
+    let failed = !secrets.errors.is_empty() || environment_error.is_some();
     let changed = if let Some(snapshot) = DOTENV.get() {
         let mut snapshot = snapshot
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // An unresolved secret keeps the previous snapshot, matching a failed
         // config reload: the running engine keeps its last valid environment.
-        let changed = secrets.errors.is_empty() && *snapshot != next;
+        let changed = !failed && *snapshot != next;
         if changed {
             *snapshot = next;
         }
@@ -787,10 +805,43 @@ pub fn load_dotenv_for_config(config_path: &Path) -> (DotenvReport, bool) {
             ignored_count: read.ignored_count,
             secret_count: secrets.resolved,
             secret_errors: secrets.errors,
+            environment_count,
+            environment_error,
         },
         changed,
     )
 }
+
+/// Adds the configured 1Password Environment below the `.env` entries: a
+/// variable the `.env` declares keeps its `.env` value.
+fn merge_onepassword_environment(
+    values: &mut BTreeMap<OsString, OsString>,
+    resolver: &SecretResolver,
+) -> (usize, Option<String>) {
+    match resolver.environment() {
+        None => (0, None),
+        Some(Ok(variables)) => {
+            let mut count = 0;
+            for (name, value) in variables {
+                if name.is_empty() || name.contains(['=', '\0']) {
+                    continue;
+                }
+                values
+                    .entry(OsString::from(name))
+                    .or_insert_with(|| OsString::from(value.expose()));
+                count += 1;
+            }
+            (count, None)
+        }
+        Some(Err(error)) => (
+            0,
+            Some(format!("cannot read the 1Password Environment: {error}")),
+        ),
+    }
+}
+
+/// Resolves references in order, one result each.
+type ResolveAll<'a> = dyn Fn(&[SecretReference]) -> Vec<Result<SecretValue, SecretError>> + 'a;
 
 #[derive(Debug, Default)]
 struct DotenvSecrets {
@@ -798,54 +849,60 @@ struct DotenvSecrets {
     errors: Vec<DotenvSecretError>,
 }
 
-/// Replaces every complete secret-reference value with its secret.
+/// Replaces every complete secret-reference value with its secret, resolving
+/// all references in one batch.
 ///
 /// An entry whose reference does not resolve is removed, so a reference is
 /// never exported as a literal string to plugins or child processes.
 fn resolve_dotenv_secrets(
     values: &mut BTreeMap<OsString, OsString>,
-    resolve: &dyn Fn(&SecretReference) -> Result<SecretValue, SecretError>,
+    resolve: &ResolveAll<'_>,
 ) -> DotenvSecrets {
     let mut secrets = DotenvSecrets::default();
-    values.retain(|name, value| {
-        let Some(reference) = value.to_str().and_then(SecretReference::parse) else {
-            return true;
+    let mut pending = Vec::new();
+    let mut references = Vec::new();
+    for (name, value) in values.iter() {
+        let Some(parsed) = value.to_str().and_then(SecretReference::parse) else {
+            continue;
         };
-        match reference.and_then(|reference| resolve(&reference)) {
+        match parsed {
+            Ok(reference) => {
+                pending.push(name.clone());
+                references.push(reference);
+            }
+            Err(error) => secrets.errors.push(DotenvSecretError {
+                variable: name.to_string_lossy().into_owned(),
+                error,
+            }),
+        }
+    }
+    for failure in &secrets.errors {
+        values.remove(OsStr::new(&failure.variable));
+    }
+    let results = if references.is_empty() {
+        Vec::new()
+    } else {
+        resolve(&references)
+    };
+    for (name, result) in pending.into_iter().zip(results) {
+        match result {
             Ok(secret) => {
-                *value = OsString::from(secret.expose());
+                values.insert(name, OsString::from(secret.expose()));
                 secrets.resolved += 1;
-                true
             }
             Err(error) => {
+                values.remove(&name);
                 secrets.errors.push(DotenvSecretError {
                     variable: name.to_string_lossy().into_owned(),
                     error,
                 });
-                false
             }
         }
-    });
+    }
     secrets
-}
-
-/// The host's secret resolver, opened on first use so a `.env` without
-/// references never touches the credential store.
-fn secret_resolver() -> Result<&'static SecretResolver, SecretError> {
-    static RESOLVER: OnceLock<Option<SecretResolver>> = OnceLock::new();
-    RESOLVER
-        .get_or_init(|| {
-            crate::config::ConfigPaths::resolve()
-                .ok()
-                .map(|paths| SecretResolver::new(LocalSecretStore::open(&paths.state_dir)))
-        })
-        .as_ref()
-        .ok_or_else(|| {
-            SecretError::with_context(
-                SecretErrorKind::StoreUnavailable,
-                "cannot resolve the state directory",
-            )
-        })
+        .errors
+        .sort_by(|left, right| left.variable.cmp(&right.variable));
+    secrets
 }
 
 pub fn dotenv_path(config_path: &Path) -> PathBuf {
@@ -960,16 +1017,21 @@ mod dotenv_secret_tests {
             .collect()
     }
 
-    fn resolve(reference: &SecretReference) -> Result<SecretValue, SecretError> {
-        match reference {
-            SecretReference::Local(name) if name == "known" => {
-                Ok(SecretValue::new("resolved".into()))
-            }
-            SecretReference::Local(_) => Err(SecretError::new(SecretErrorKind::NotFound)),
-            SecretReference::OnePassword(_) => {
-                Err(SecretError::new(SecretErrorKind::ProviderUnavailable))
-            }
-        }
+    use crate::secrets::SecretErrorKind;
+
+    fn resolve(references: &[SecretReference]) -> Vec<Result<SecretValue, SecretError>> {
+        references
+            .iter()
+            .map(|reference| match reference {
+                SecretReference::Local(name) if name == "known" => {
+                    Ok(SecretValue::new("resolved".into()))
+                }
+                SecretReference::Local(_) => Err(SecretError::new(SecretErrorKind::NotFound)),
+                SecretReference::OnePassword(_) => {
+                    Err(SecretError::new(SecretErrorKind::ProviderNotConfigured))
+                }
+            })
+            .collect()
     }
 
     #[test]
@@ -1011,7 +1073,7 @@ mod dotenv_secret_tests {
             failed,
             vec![
                 ("MISSING", SecretErrorKind::NotFound),
-                ("OP", SecretErrorKind::ProviderUnavailable),
+                ("OP", SecretErrorKind::ProviderNotConfigured),
                 ("TYPO", SecretErrorKind::UnknownProvider),
             ]
         );
@@ -1022,6 +1084,8 @@ mod dotenv_secret_tests {
             ignored_count: 0,
             secret_count: 0,
             secret_errors: secrets.errors,
+            environment_count: 0,
+            environment_error: None,
         };
         let message = format!("{:#}", report.secret_failure().unwrap());
         assert!(message.contains("MISSING"));

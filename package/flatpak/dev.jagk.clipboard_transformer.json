@@ -27,7 +27,7 @@
       },
       "build-commands": [
         "cargo build --offline --release --locked --no-default-features --bin clipboard-transformer",
-        "cargo build --offline --release --locked --features desktop --bin clipboard-transformer-app",
+        "cargo build --offline --release --locked --no-default-features --features desktop --bin clipboard-transformer-app",
         "install -Dm0755 target/release/clipboard-transformer ${FLATPAK_DEST}/bin/clipboard-transformer",
         "install -Dm0755 target/release/clipboard-transformer-app ${FLATPAK_DEST}/bin/clipboard-transformer-app",
         "install -Dm0644 package/flatpak/dev.jagk.clipboard_transformer.desktop ${FLATPAK_DEST}/share/applications/dev.jagk.clipboard_transformer.desktop",

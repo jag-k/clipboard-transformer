@@ -33,6 +33,24 @@ pub struct AppConfig {
     pub editor: Option<EditorConfig>,
     /// Host-owned authorization for native shell rule providers.
     pub shell: ShellConfig,
+    /// 1Password desktop-app integration for `op://` references and an
+    /// optional 1Password Environment. Absent by default.
+    pub onepassword: Option<OnePasswordConfig>,
+}
+
+/// 1Password desktop-app integration. Both values are literal metadata and
+/// cannot themselves be secret references.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OnePasswordConfig {
+    /// 1Password account name or UUID, as shown in the desktop app sidebar.
+    #[schemars(length(min = 1))]
+    pub account: String,
+    /// Optional 1Password Environment name or ID whose variables join the
+    /// effective environment, below the adjacent `.env`.
+    #[serde(default)]
+    #[schemars(length(min = 1))]
+    pub environment: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -108,6 +126,7 @@ impl Default for AppConfig {
             import_refresh_interval: 600,
             editor: None,
             shell: ShellConfig::default(),
+            onepassword: None,
         }
     }
 }

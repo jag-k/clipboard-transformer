@@ -19,6 +19,14 @@ clipboard-transformer plugin reload
 
 Do not edit `plugins.<id>.permissions` merely to make a rule validate.
 
+Never write a credential into a rule or plugin setting. Use a complete string
+value that is a secret reference instead: `secret://os/<name>` (stored with
+`clipboard-transformer secrets set <name>`) or `op://vault/item/field` (needs
+`config.onepassword.account` in the root config). References resolve only in
+local files; a URL import keeps them as text and the config warns. A value
+merely containing a reference is literal text, and an unresolved reference is
+a load error.
+
 `rules list` reads rule descriptors from plugin manifests. Its default output
 keeps unavailable or unconfigured plugin types visible with their status;
 `--available-only` filters them using the selected config and plugin state.

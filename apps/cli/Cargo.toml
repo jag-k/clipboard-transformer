@@ -14,6 +14,10 @@ publish = false
 name = "clipboard-transformer"
 path = "src/main.rs"
 
+[features]
+default = ["onepassword"]
+onepassword = ["ct-runtime/onepassword"]
+
 [dependencies]
 anyhow.workspace = true
 jiff.workspace = true

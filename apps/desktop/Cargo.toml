@@ -33,8 +33,9 @@ path = "src/main.rs"
 required-features = ["desktop"]
 
 [features]
-default = ["desktop"]
+default = ["desktop", "onepassword"]
 desktop = ["ct-runtime/desktop"]
+onepassword = ["ct-runtime/onepassword"]
 
 [dependencies]
 anyhow.workspace = true

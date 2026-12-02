@@ -2,8 +2,9 @@
 
 ## Status
 
-Accepted future design; implementation is tracked in [`TODO.md`](../../TODO.md).
-This document describes the intended scope and boundaries before code is added.
+Implemented in `crates/runtime/src/secrets/` behind the `onepassword` Cargo
+feature. The remaining delivery gates are tracked in
+[`TODO.md`](../../TODO.md).
 
 ## User-facing goal
 
@@ -125,17 +126,22 @@ remain distinct.
 
 For a file-backed desktop or CLI configuration, load in this order:
 
-1. Parse the authored config and imports without resolving secret values.
-   This obtains literal `config.onepassword` metadata without exposing secrets
-   to import/path processing.
+1. Read literal `config.onepassword` from the root config file alone; imports
+   contribute rules only and never carry provider metadata.
 2. If 1Password is configured, authenticate through the installed 1Password
    desktop app and fetch the configured Environment.
-3. Parse the adjacent `.env`, resolving complete `op://` values.
+3. Parse the adjacent `.env`, resolving complete references in one batch.
 4. Build the existing effective environment with the established precedence:
    original process environment, adjacent `.env`, 1Password Environment,
    then the Unix login-shell snapshot where applicable.
-5. Resolve complete `op://` values in the already-parsed configuration, then
-   initialize plugins and compile rules.
+5. Load the config. Each local file resolves its complete references after it
+   is parsed and before its imports expand, so every value is attributed to
+   the file that declared it. A file that is, or was reached through, a URL
+   import keeps references as text and produces a warning. Then initialize
+   plugins and compile rules.
+
+Commands that print configuration (`rules view`, `rules list`, `groups`) load
+with references kept as text and skip the `.env`, so they never prompt.
 
 The inline CLI configuration path remains self-contained and does not gain
 implicit filesystem access. It may resolve `op://` configuration values only

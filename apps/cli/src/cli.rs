@@ -12,6 +12,7 @@ use ct_core::RuleEngine;
 use ct_runtime::config::{
     ensure_default_config, load_config_with_options, validate_loaded_config,
     write_config_schema_next_to, ConfigFormat, ConfigLoadOptions, ConfigPaths, GroupStatus,
+    SecretResolution,
 };
 use ct_runtime::groups::{load_group_state, resolve_group_state_path, update_group_state};
 use ct_runtime::state::GroupState;
@@ -581,12 +582,20 @@ fn load_transform_pipeline(inputs: &ConfigInputs) -> Result<TransformPipeline> {
 }
 
 fn load_cli_config(inputs: &ConfigInputs) -> Result<LoadedCliConfig> {
-    load_cli_config_with_group_state_recovery(inputs, false)
+    load_cli_config_with(inputs, false, SecretResolution::Host)
 }
 
-fn load_cli_config_with_group_state_recovery(
+/// Loads the config for commands that never use secret values, such as
+/// commands that print configuration. References stay literal, and the `.env`
+/// is not read, so nothing prompts for 1Password or credential-store access.
+fn load_cli_config_without_secrets(inputs: &ConfigInputs) -> Result<LoadedCliConfig> {
+    load_cli_config_with(inputs, false, SecretResolution::Keep)
+}
+
+fn load_cli_config_with(
     inputs: &ConfigInputs,
     recover_invalid_group_state: bool,
+    secrets: SecretResolution,
 ) -> Result<LoadedCliConfig> {
     let mut paths = ConfigPaths::resolve()?;
     if let Some(state_dir) = &inputs.state_dir {
@@ -611,9 +620,12 @@ fn load_cli_config_with_group_state_recovery(
         )
     } else {
         let config_path = resolve_config(inputs.config_file.clone())?;
-        let (dotenv, _) = ct_runtime::platform::environment::load_dotenv_for_config(&config_path);
-        if let Some(error) = dotenv.secret_failure() {
-            return Err(error);
+        if secrets != SecretResolution::Keep {
+            let (dotenv, _) =
+                ct_runtime::platform::environment::load_dotenv_for_config(&config_path);
+            if let Some(error) = dotenv.secret_failure() {
+                return Err(error);
+            }
         }
         let loaded = load_config_with_options(
             &config_path,
@@ -621,6 +633,7 @@ fn load_cli_config_with_group_state_recovery(
                 state_dir: Some(paths.state_dir.clone()),
                 refresh_url_imports: true,
                 known_rule_types,
+                secrets,
             },
         )?;
         (loaded, Some(config_path))
@@ -685,7 +698,7 @@ fn load_rule_catalog_config(inputs: &ConfigInputs) -> Result<LoadedCliConfig> {
             });
         }
     }
-    load_cli_config(inputs)
+    load_cli_config_without_secrets(inputs)
 }
 
 fn watch_clipboard(
@@ -876,7 +889,7 @@ fn run_rules_command(command: RulesCommand) -> Result<()> {
 }
 
 fn print_rule_view(inputs: ConfigInputs, view: RulesView, format: RuleViewFormat) -> Result<()> {
-    let loaded = load_cli_config(&inputs)?;
+    let loaded = load_cli_config_without_secrets(&inputs)?;
     let output = match view {
         RulesView::Effective => effective_rules_view(&loaded.loaded, loaded.config_path.as_deref()),
     };
@@ -1381,6 +1394,7 @@ fn doctor() -> Result<()> {
         let store = ct_runtime::secrets::LocalSecretStore::open(&paths.state_dir);
         println!("secret_store={}", store.backend());
     }
+    println!("onepassword={}", ct_runtime::secrets::onepassword_status());
     #[cfg(target_os = "linux")]
     {
         let diagnostics =
@@ -1574,7 +1588,7 @@ fn read_secret_value(name: &str) -> Result<ct_runtime::secrets::SecretValue> {
 fn run_groups_command(command: GroupsCommand) -> Result<()> {
     match command {
         GroupsCommand::List { inputs } => {
-            let cli = load_cli_config(&inputs)?;
+            let cli = load_cli_config_without_secrets(&inputs)?;
             let all_groups = listed_group_ids(&cli.loaded.group_policy);
             if all_groups.is_empty() {
                 println!("no groups");
@@ -1602,7 +1616,7 @@ fn run_groups_command(command: GroupsCommand) -> Result<()> {
 }
 
 fn toggle_group(inputs: &ConfigInputs, id: &str, enabled: bool) -> Result<()> {
-    let cli = load_cli_config_with_group_state_recovery(inputs, true)?;
+    let cli = load_cli_config_with(inputs, true, SecretResolution::Keep)?;
     if cli.loaded.group_policy.is_ignored(id) {
         bail!("group {id:?} is ignored and cannot be toggled");
     }
@@ -1880,6 +1894,7 @@ fn initialize_plugins_for_cli(paths: &ConfigPaths) -> Result<ct_runtime::plugins
                     state_dir: Some(paths.state_dir.clone()),
                     refresh_url_imports: false,
                     known_rule_types: catalog.known_rule_types(),
+                    secrets: Default::default(),
                 },
             )
         })
