@@ -6,16 +6,19 @@
 //! that is, or was reached through, a URL import keeps its references as
 //! literal text, so a remote rule cannot read the user's secrets. `import`
 //! values and `config.onepassword` are never treated as references.
+//!
+//! A reference that does not resolve never stops loading. The rule, plugin
+//! entry, or config option that holds it is removed and reported as a warning,
+//! so neither the literal reference nor an empty value reaches a rule.
 
 use std::fmt;
-use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use ct_config::OnePasswordConfig;
 use serde_norway::Value as YamlValue;
 
-use crate::secrets::{SecretReference, SecretResolver};
+use crate::secrets::{SecretReference, SecretResolver, SecretValue};
 
 /// How the loader treats complete secret-reference values in authored files.
 #[derive(Clone, Default)]
@@ -53,9 +56,10 @@ impl PartialEq for SecretResolution {
 impl Eq for SecretResolution {}
 
 /// A path to a value, such as `rules[2].headers.Authorization`.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Location(Vec<Segment>);
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Segment {
     Key(String),
     Index(usize),
@@ -71,6 +75,26 @@ impl fmt::Display for Location {
             }
         }
         Ok(())
+    }
+}
+
+impl Location {
+    /// The entry dropped when the value at this location cannot resolve: the
+    /// innermost rule that holds it, or else the top-level entry such as
+    /// `plugins.gitlab` or `config.editor`.
+    fn unit(&self) -> Location {
+        let segments = &self.0;
+        let innermost_rule = (0..segments.len().saturating_sub(1))
+            .rev()
+            .find(|&position| {
+                matches!(&segments[position], Segment::Key(key) if key == "rules")
+                    && matches!(segments[position + 1], Segment::Index(_))
+            });
+        let length = match innermost_rule {
+            Some(position) => position + 2,
+            None => segments.len().min(2),
+        };
+        Location(segments[..length].to_vec())
     }
 }
 
@@ -139,78 +163,175 @@ fn visit_toml(
     }
 }
 
+/// A reference that did not resolve, and the entry removed because of it.
+pub(super) struct Unresolved {
+    pub location: String,
+    pub skipped: String,
+    pub error: String,
+}
+
 /// What resolving one file did.
-pub(super) enum Outcome {
-    /// No references, or all of them resolved.
-    Done,
+#[derive(Default)]
+pub(super) struct Outcome {
     /// The file is remote and holds references that were kept as text.
-    KeptRemote,
+    pub kept_remote: bool,
+    /// References that did not resolve; their entries were removed.
+    pub unresolved: Vec<Unresolved>,
 }
 
 type Visitor<'a, T> = &'a dyn Fn(&mut T, &mut dyn FnMut(&mut String, &Location));
+type Remover<'a, T> = &'a dyn Fn(&mut T, &[Segment]);
 
 fn resolve_with<T>(
     value: &mut T,
     walk: Visitor<'_, T>,
-    path: &Path,
+    remove: Remover<'_, T>,
     trusted: bool,
     resolution: &SecretResolution,
-) -> Result<Outcome> {
+) -> Outcome {
     let mut found = Vec::new();
     walk(value, &mut |text, location| {
         if let Some(parsed) = SecretReference::parse(text) {
-            found.push((location.to_string(), parsed));
+            found.push((location.clone(), parsed));
         }
     });
     if found.is_empty() {
-        return Ok(Outcome::Done);
+        return Outcome::default();
     }
     let resolver = match resolution {
-        SecretResolution::Keep => return Ok(Outcome::Done),
-        _ if !trusted => return Ok(Outcome::KeptRemote),
+        SecretResolution::Keep => return Outcome::default(),
+        _ if !trusted => {
+            return Outcome {
+                kept_remote: true,
+                unresolved: Vec::new(),
+            }
+        }
         SecretResolution::Host => crate::secrets::host_resolver(),
         SecretResolution::With(resolver) => resolver.clone(),
     };
-    let mut references = Vec::with_capacity(found.len());
-    for (location, parsed) in &found {
-        let reference = parsed.clone().map_err(|error| {
-            anyhow!(
-                "invalid secret reference at {location} in {}: {error}",
-                path.display()
-            )
-        })?;
-        references.push(reference);
+
+    // One result per found reference, in walk order.
+    let mut results: Vec<Option<std::result::Result<SecretValue, String>>> =
+        Vec::with_capacity(found.len());
+    let mut references = Vec::new();
+    for (_, parsed) in &found {
+        match parsed {
+            Ok(reference) => {
+                references.push(reference.clone());
+                results.push(None);
+            }
+            Err(error) => results.push(Some(Err(format!("invalid secret reference: {error}")))),
+        }
     }
-    let mut secrets = Vec::with_capacity(found.len());
-    for ((location, _), result) in found.iter().zip(resolver.resolve_all(&references)) {
-        secrets.push(result.map_err(|error| {
-            anyhow!(
-                "cannot resolve the secret reference at {location} in {}: {error}",
-                path.display()
-            )
-        })?);
-    }
-    let mut secrets = secrets.into_iter();
+    let mut resolved = resolver.resolve_all(&references).into_iter();
+    let results: Vec<std::result::Result<SecretValue, String>> = results
+        .into_iter()
+        .map(|slot| {
+            slot.unwrap_or_else(|| match resolved.next() {
+                Some(Ok(secret)) => Ok(secret),
+                Some(Err(error)) => Err(error.to_string()),
+                None => Err("the secret provider returned no result".to_owned()),
+            })
+        })
+        .collect();
+
+    let mut next = results.iter();
     walk(value, &mut |text, _| {
         if SecretReference::parse(text).is_some() {
-            if let Some(secret) = secrets.next() {
+            if let Some(Ok(secret)) = next.next() {
                 *text = secret.expose().to_owned();
             }
         }
     });
-    Ok(Outcome::Done)
+
+    let mut outcome = Outcome::default();
+    let mut units = Vec::new();
+    for ((location, _), result) in found.iter().zip(&results) {
+        if let Err(error) = result {
+            let unit = location.unit();
+            outcome.unresolved.push(Unresolved {
+                location: location.to_string(),
+                skipped: unit.to_string(),
+                error: error.clone(),
+            });
+            units.push(unit.0);
+        }
+    }
+    // Remove later siblings first so earlier indices stay valid.
+    units.sort();
+    units.dedup();
+    for unit in units.iter().rev() {
+        remove(value, unit);
+    }
+    outcome
+}
+
+fn remove_yaml(value: &mut YamlValue, path: &[Segment]) {
+    let Some((last, parents)) = path.split_last() else {
+        return;
+    };
+    let mut current = value;
+    for segment in parents {
+        let next = match (segment, current) {
+            (Segment::Key(key), YamlValue::Mapping(mapping)) => mapping.get_mut(key.as_str()),
+            (Segment::Index(index), YamlValue::Sequence(items)) => items.get_mut(*index),
+            _ => None,
+        };
+        let Some(next) = next else {
+            return;
+        };
+        current = match next {
+            YamlValue::Tagged(tagged) => &mut tagged.value,
+            other => other,
+        };
+    }
+    match (last, current) {
+        (Segment::Key(key), YamlValue::Mapping(mapping)) => {
+            mapping.remove(key.as_str());
+        }
+        (Segment::Index(index), YamlValue::Sequence(items)) if *index < items.len() => {
+            items.remove(*index);
+        }
+        _ => {}
+    }
+}
+
+fn remove_toml(value: &mut toml::Value, path: &[Segment]) {
+    let Some((last, parents)) = path.split_last() else {
+        return;
+    };
+    let mut current = value;
+    for segment in parents {
+        let next = match (segment, current) {
+            (Segment::Key(key), toml::Value::Table(table)) => table.get_mut(key),
+            (Segment::Index(index), toml::Value::Array(items)) => items.get_mut(*index),
+            _ => None,
+        };
+        let Some(next) = next else {
+            return;
+        };
+        current = next;
+    }
+    match (last, current) {
+        (Segment::Key(key), toml::Value::Table(table)) => {
+            table.remove(key);
+        }
+        (Segment::Index(index), toml::Value::Array(items)) if *index < items.len() => {
+            items.remove(*index);
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn resolve_yaml(
     value: &mut YamlValue,
-    path: &Path,
     trusted: bool,
     resolution: &SecretResolution,
-) -> Result<Outcome> {
+) -> Outcome {
     resolve_with(
         value,
         &|value, visit| visit_yaml(value, &mut Location::default(), visit),
-        path,
+        &remove_yaml,
         trusted,
         resolution,
     )
@@ -218,14 +339,13 @@ pub(super) fn resolve_yaml(
 
 pub(super) fn resolve_toml(
     value: &mut toml::Value,
-    path: &Path,
     trusted: bool,
     resolution: &SecretResolution,
-) -> Result<Outcome> {
+) -> Outcome {
     resolve_with(
         value,
         &|value, visit| visit_toml(value, &mut Location::default(), visit),
-        path,
+        &remove_toml,
         trusted,
         resolution,
     )

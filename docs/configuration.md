@@ -260,11 +260,16 @@ show references, not values.
 
 Only a complete value is a reference: `prefix secret://os/x` stays literal.
 This also applies to rule text, so a literal value that starts with `op://` or
-`secret://` cannot be written as is. A value that starts with `secret://` but
-names an unknown provider, or any reference that does not resolve, is an error
-naming the variable or config location, never passed through as text. It stops
-startup or a CLI command; a desktop reload keeps the previous environment and
-rules.
+`secret://` cannot be written as is.
+
+A reference that does not resolve, for example because 1Password is locked or
+the name is wrong, never stops the app or a CLI command and is never passed
+through as text. In `.env` the variable is left unset. In the config, the rule
+that holds it, or the plugin entry or config option for any other value, is
+skipped. Each case is a config warning naming the variable or config location
+and the skipped entry; the tray lists it, and the CLI prints it on stderr. A
+1Password Environment that cannot be read is a warning too. Reload after
+fixing the cause.
 
 #### 1Password
 

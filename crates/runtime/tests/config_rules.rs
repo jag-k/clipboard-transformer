@@ -2527,28 +2527,99 @@ plugins:
         );
     }
 
+    fn secret_warnings(loaded: &ct_runtime::config::LoadedConfig) -> Vec<String> {
+        loaded
+            .warnings
+            .iter()
+            .filter(|warning| matches!(warning, ConfigWarning::UnresolvedSecret { .. }))
+            .map(ToString::to_string)
+            .collect()
+    }
+
     #[test]
-    fn unresolved_references_fail_with_the_location_but_not_the_reference() {
+    fn unresolved_references_skip_their_entry_with_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.yaml");
+        fs::write(
+            &root,
+            r#"
+rules:
+  - id: missing
+    from: a
+    to: secret://os/missing-name
+  - id: kept
+    from: b
+    to: secret://os/token
+  - type: ruleset
+    id: group
+    rules:
+      - id: nested-missing
+        from: c
+        to: op://Private/item/field
+      - id: nested-kept
+        from: d
+        to: e
+plugins:
+  broken:
+    settings:
+      token: secret://os/missing-name
+  fine:
+    settings:
+      token: secret://os/token
+"#,
+        )
+        .unwrap();
+
+        let loaded = load(&root, resolver(dir.path())).unwrap();
+        let ids = loaded
+            .document
+            .rules
+            .iter()
+            .map(|rule| rule.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["kept", "group"]);
+        assert_eq!(loaded.document.rules[0].to.as_deref(), Some("hunter2"));
+        let nested = &loaded.document.rules[1].rules;
+        assert_eq!(nested.len(), 1);
+        assert_eq!(nested[0].id, "nested-kept");
+        assert!(!loaded.document.plugins.contains_key("broken"));
+        assert_eq!(loaded.document.plugins["fine"].settings["token"], "hunter2");
+
+        let warnings = secret_warnings(&loaded).join("\n");
+        assert!(warnings.contains("rules[0].to"), "{warnings}");
+        assert!(warnings.contains("rules[0] is skipped"), "{warnings}");
+        assert!(
+            warnings.contains("rules[2].rules[0] is skipped"),
+            "{warnings}"
+        );
+        assert!(warnings.contains("plugins.broken is skipped"), "{warnings}");
+        assert!(warnings.contains("secret not found"), "{warnings}");
+        assert!(
+            warnings.contains("config.onepassword.account"),
+            "{warnings}"
+        );
+        for reference in ["missing-name", "Private"] {
+            assert!(!warnings.contains(reference), "{warnings}");
+        }
+    }
+
+    #[test]
+    fn unresolved_toml_references_skip_their_rule() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("config.toml");
         fs::write(
             &root,
-            "[[rules]]\nid = \"local\"\nfrom = \"a\"\nto = \"secret://os/missing-name\"\n",
+            "[[rules]]\nid = \"missing\"\nfrom = \"a\"\nto = \"secret://os/missing-name\"\n\n\
+             [[rules]]\nid = \"kept\"\nfrom = \"b\"\nto = \"c\"\n",
         )
         .unwrap();
-        let error = error_chain(&load(&root, resolver(dir.path())).unwrap_err());
-        assert!(error.contains("rules[0].to"), "{error}");
-        assert!(error.contains("secret not found"), "{error}");
-        assert!(!error.contains("missing-name"), "{error}");
 
-        fs::write(
-            &root,
-            "[[rules]]\nid = \"local\"\nfrom = \"a\"\nto = \"op://Private/item/field\"\n",
-        )
-        .unwrap();
-        let error = error_chain(&load(&root, resolver(dir.path())).unwrap_err());
-        assert!(error.contains("config.onepassword.account"), "{error}");
-        assert!(!error.contains("Private"), "{error}");
+        let loaded = load(&root, resolver(dir.path())).unwrap();
+        assert_eq!(loaded.document.rules.len(), 1);
+        assert_eq!(loaded.document.rules[0].id, "kept");
+        let warnings = secret_warnings(&loaded).join("\n");
+        assert!(warnings.contains("rules[0] is skipped"), "{warnings}");
+        assert!(!warnings.contains("missing-name"), "{warnings}");
     }
 
     #[test]

@@ -159,13 +159,9 @@ pub fn run() -> Result<()> {
         dotenv.ignored_count,
         dotenv.secret_count
     ));
-    if let Some(error) = dotenv.secret_failure() {
-        deliver_startup_failure(
-            &config_path,
-            &error,
-            ct_runtime::config::AppConfig::default().disable_for,
-        );
-        return Err(error);
+    let secret_warnings = dotenv.secret_warnings();
+    for warning in &secret_warnings {
+        logging::event(format!("warning: {warning}"));
     }
     logging::event(format!("desktop config={}", config_path.display()));
 
@@ -221,7 +217,8 @@ pub fn run() -> Result<()> {
     let plugin_statuses = plugin_set.into_statuses();
     sync_runtime_schema(&config_path, &schema_contributions)?;
     let rule_count = engine.rule_count();
-    let mut config_warnings = std::mem::take(&mut loaded.warnings);
+    let mut config_warnings = secret_warnings;
+    config_warnings.append(&mut loaded.warnings);
     config_warnings.extend(skipped_rules.into_iter().map(skipped_rule_warning));
     let rule_sources = std::mem::take(&mut loaded.rule_sources);
     let source_count = loaded.sources.len();

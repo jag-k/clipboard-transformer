@@ -51,24 +51,23 @@ pub struct DotenvSecretError {
 }
 
 impl DotenvReport {
-    /// An error describing unresolved secret references, if there are any.
-    pub fn secret_failure(&self) -> Option<anyhow::Error> {
-        if let Some(error) = &self.environment_error {
-            return Some(anyhow::anyhow!("{error}"));
-        }
-        if self.secret_errors.is_empty() {
-            return None;
-        }
-        let details = self
-            .secret_errors
-            .iter()
-            .map(|failure| format!("{}: {}", failure.variable, failure.error))
-            .collect::<Vec<_>>()
-            .join("; ");
-        Some(anyhow::anyhow!(
-            "cannot resolve secret references in {}: {details}",
-            self.path.display()
-        ))
+    /// Warnings for secret references and a 1Password Environment that did
+    /// not resolve. The affected variables are left unset; loading goes on.
+    pub fn secret_warnings(&self) -> Vec<crate::config::ConfigWarning> {
+        let environment = self.environment_error.iter().map(|error| {
+            crate::config::ConfigWarning::OnePasswordEnvironment {
+                error: error.clone(),
+            }
+        });
+        let variables = self.secret_errors.iter().map(|failure| {
+            crate::config::ConfigWarning::UnresolvedSecret {
+                source: self.path.clone(),
+                location: failure.variable.clone(),
+                skipped: None,
+                error: failure.error.to_string(),
+            }
+        });
+        environment.chain(variables).collect()
     }
 }
 
@@ -844,14 +843,13 @@ pub fn load_dotenv_for_config(config_path: &Path) -> (DotenvReport, bool) {
         path: path.clone(),
         values: read.values,
     };
-    let failed = !secrets.errors.is_empty() || environment_error.is_some();
     let changed = if let Some(snapshot) = DOTENV.get() {
         let mut snapshot = snapshot
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // An unresolved secret keeps the previous snapshot, matching a failed
-        // config reload: the running engine keeps its last valid environment.
-        let changed = !failed && *snapshot != next;
+        // An unresolved secret is left unset and reported as a warning; the
+        // rest of `.env` still applies.
+        let changed = *snapshot != next;
         if changed {
             *snapshot = next;
         }
@@ -1154,7 +1152,12 @@ mod dotenv_secret_tests {
             environment_count: 0,
             environment_error: None,
         };
-        let message = format!("{:#}", report.secret_failure().unwrap());
+        let message = report
+            .secret_warnings()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
         assert!(message.contains("MISSING"));
         for reference in ["secret://os/missing", "secret://vault/x", "op://Private"] {
             assert!(!message.contains(reference), "{message}");

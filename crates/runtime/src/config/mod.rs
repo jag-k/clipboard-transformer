@@ -146,6 +146,19 @@ pub enum ConfigWarning {
     RemoteSecretReference {
         source: PathBuf,
     },
+    /// A secret reference did not resolve. In a config file the entry that
+    /// holds it, `skipped`, is removed; in `.env` the variable is left unset.
+    UnresolvedSecret {
+        source: PathBuf,
+        location: String,
+        skipped: Option<String>,
+        error: String,
+    },
+    /// The configured 1Password Environment could not be read; its variables
+    /// are not set.
+    OnePasswordEnvironment {
+        error: String,
+    },
 }
 
 impl fmt::Display for ConfigWarning {
@@ -201,6 +214,29 @@ impl fmt::Display for ConfigWarning {
                 "secret references in URL import {} are kept as text; only local files resolve secrets",
                 source.display()
             ),
+            Self::UnresolvedSecret {
+                source,
+                location,
+                skipped: Some(skipped),
+                error,
+            } => write!(
+                formatter,
+                "secret at {location} in {} did not resolve, so {skipped} is skipped: {error}",
+                source.display()
+            ),
+            Self::UnresolvedSecret {
+                source,
+                location,
+                skipped: None,
+                error,
+            } => write!(
+                formatter,
+                "secret {location} in {} did not resolve and is left unset: {error}",
+                source.display()
+            ),
+            Self::OnePasswordEnvironment { error } => {
+                write!(formatter, "1Password Environment not loaded: {error}")
+            }
         }
     }
 }
@@ -709,9 +745,17 @@ impl LoadContext {
     }
 
     fn record_secrets(&mut self, outcome: secrets::Outcome, path: &Path) {
-        if matches!(outcome, secrets::Outcome::KeptRemote) {
+        if outcome.kept_remote {
             self.warn(ConfigWarning::RemoteSecretReference {
                 source: path.to_path_buf(),
+            });
+        }
+        for unresolved in outcome.unresolved {
+            self.warn(ConfigWarning::UnresolvedSecret {
+                source: path.to_path_buf(),
+                location: unresolved.location,
+                skipped: Some(unresolved.skipped),
+                error: unresolved.error,
             });
         }
     }
@@ -891,10 +935,9 @@ fn load_yaml_value(
     }
     let outcome = secrets::resolve_yaml(
         &mut value,
-        &path,
         context.is_local(stack),
         &context.options.secrets,
-    )?;
+    );
     context.record_secrets(outcome, &path);
     let expanded = expand_yaml_imports(
         value,
@@ -1731,10 +1774,9 @@ fn load_toml_document(
     }
     let outcome = secrets::resolve_toml(
         &mut value,
-        &path,
         context.is_local(stack),
         &context.options.secrets,
-    )?;
+    );
     context.record_secrets(outcome, &path);
     let document = toml_document_from_value(
         value,

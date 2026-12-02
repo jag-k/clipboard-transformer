@@ -24,8 +24,9 @@ value that is a secret reference instead: `secret://os/<name>` (stored with
 `clipboard-transformer secrets set <name>`) or `op://vault/item/field` (needs
 `config.onepassword.account` in the root config). References resolve only in
 local files; a URL import keeps them as text and the config warns. A value
-merely containing a reference is literal text, and an unresolved reference is
-a load error.
+merely containing a reference is literal text. An unresolved reference is a
+config warning: the rule that holds it, or else the top-level entry such as
+`plugins.<id>`, is skipped, and loading continues.
 
 `rules list` reads rule descriptors from plugin manifests. Its default output
 keeps unavailable or unconfigured plugin types visible with their status;

@@ -14,20 +14,21 @@ The format is based on [Keep a Changelog], and this project follows
   storing them in plain text. `clipboard-transformer secrets set`, `delete`,
   and `list` manage them in the macOS Keychain, Windows Credential Manager, or
   Linux Secret Service, with an explicit private-file fallback when none is
-  available. An unresolved reference is reported by variable name and never
-  passed through as text.
+  available. A reference that does not resolve is never passed through as
+  text: the variable stays unset, or the rule or plugin entry that holds it is
+  skipped, and a config warning names it without stopping the app.
 - **1Password:** Resolve `op://vault/item/field` references in `.env` and load
   a 1Password Environment through the 1Password desktop app, after naming the
   account in `config.onepassword`. No `op` CLI or token is needed; 1Password
   asks you once to allow Clipboard Transformer. Not available in the Flatpak
   build.
-- **Config:** `config.auto_reload: false` stops the desktop app from reloading
-  on file changes and from refreshing URL imports on schedule; tray **Reload**
-  and `plugin reload` still apply changes.
 - **Secrets in the config:** A complete string value in your YAML or TOML,
   including plugin settings, may be a `secret://os/` or `op://` reference.
   Files from URL imports never resolve references, and `rules view` shows
   references rather than values.
+- **Config:** `config.auto_reload: false` stops the desktop app from reloading
+  on file changes and from refreshing URL imports on schedule; tray **Reload**
+  and `plugin reload` still apply changes.
 
 ### Changed
 

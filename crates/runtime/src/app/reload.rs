@@ -437,9 +437,7 @@ impl ConfigReloader {
                 "GUI login-shell environment refresh failed; keeping previous snapshot: {warning}"
             ));
         }
-        if let Some(error) = environment.dotenv.secret_failure() {
-            return Err(error);
-        }
+        let secret_warnings = environment.dotenv.secret_warnings();
         if environment.dotenv_changed {
             logging::event(format!(
                 "dotenv reloaded path={} present={} loaded={} ignored={} secrets={}",
@@ -524,7 +522,8 @@ impl ConfigReloader {
         );
         let (engine, skipped) = RuleEngine::compile_with_external(rules, &external_providers)
             .context("compile reloaded config rules")?;
-        let mut warnings = loaded.warnings;
+        let mut warnings = secret_warnings;
+        warnings.extend(loaded.warnings);
         warnings.extend(
             skipped
                 .into_iter()

@@ -242,9 +242,10 @@ build does not offer this provider until a sandbox-compatible path is verified.
   secrets and clears temporary mutable buffers where practical; ordinary Rust
   `String` values cannot promise complete zeroization, so their lifetime stays
   tightly bounded.
-- A failed startup secret resolution fails configuration loading with a clear,
-  redacted diagnostic. During desktop reload, failure keeps the last valid
-  engine running, matching existing reload safety behavior.
+- A failed secret resolution never stops startup, reload, or a CLI command. It
+  is a redacted config warning: an unresolved `.env` variable is left unset,
+  and the config entry holding an unresolved value (its innermost rule, or
+  else its top-level entry such as `plugins.<id>`) is skipped.
 - The feature does not alter the process environment. It updates only the
   existing in-memory effective-environment layer used by plugin expansion and
   child commands.

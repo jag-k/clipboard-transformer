@@ -623,8 +623,8 @@ fn load_cli_config_with(
         if secrets != SecretResolution::Keep {
             let (dotenv, _) =
                 ct_runtime::platform::environment::load_dotenv_for_config(&config_path);
-            if let Some(error) = dotenv.secret_failure() {
-                return Err(error);
+            for warning in dotenv.secret_warnings() {
+                eprintln!("warning: {warning}");
             }
         }
         let loaded = load_config_with_options(
@@ -1885,8 +1885,8 @@ fn initialize_plugins_for_cli(paths: &ConfigPaths) -> Result<ct_runtime::plugins
     let plugins = resolve_config(None)
         .and_then(|path| {
             let (dotenv, _) = ct_runtime::platform::environment::load_dotenv_for_config(&path);
-            if let Some(error) = dotenv.secret_failure() {
-                eprintln!("warning: {error:#}");
+            for warning in dotenv.secret_warnings() {
+                eprintln!("warning: {warning}");
             }
             load_config_with_options(
                 path,
