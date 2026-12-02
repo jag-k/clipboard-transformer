@@ -30,8 +30,8 @@ ct-plugin-api.workspace = true
 ct-tray = { workspace = true, features = ["native"], optional = true }
 directories = "6.0"
 dotenvy = "0.15.7"
-extism = "1.30"
-extism-manifest = "1.30"
+extism = "1.41"
+extism-manifest = "1.41"
 fd-lock = "4.0.4"
 glob = "0.3"
 log.workspace = true

@@ -15,24 +15,11 @@ targets = [
   "wasm32-unknown-unknown",
   "wasm32-wasip1",
 ]
-# Extism 1.30.0 pins Wasmtime to the 43.x line, and Wasmtime publishes
-# advisories faster than Extism releases. Leave out exactly the Wasmtime build
-# that Extism resolves to, together with the crates only Wasmtime pulls in
-# (Cranelift, wasm-compose and its archived data-structure crates). Extism
-# itself, wasi-common, wiggle, and every shared crate are still checked.
-# The exclusion also skips licenses, bans, and sources for that subtree.
-#
-# The spec must be an exact version: cargo-deny ignores version ranges and
-# partial versions here. Any Wasmtime change (an Extism upgrade or a 43.0.x
-# patch) stops the match and brings the subtree back under every check.
-# Review that release before updating this line, never copy it forward.
-exclude = ["wasmtime@43.0.2"]
 
 [advisories]
 version = 2
 yanked = "deny"
 # Every entry needs a reason and must be re-checked, not inherited forever.
-# Advisories in the pinned Wasmtime build are covered by `graph.exclude` above.
 ignore = []
 
 [licenses]

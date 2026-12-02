@@ -12,8 +12,15 @@
   # Nixpkgs 26.05 is the final maintained branch for Intel macOS. Keep this
   # separate because the normal 26.05 branch no longer supports that target.
   inputs.nixpkgs-x86_64-darwin.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
+  # Wasmtime needs a newer Rust than the stable Nixpkgs branches ship. The
+  # overlay provides the official stable toolchain for every system above,
+  # including Intel macOS, without moving the rest of the package set.
+  inputs.rust-overlay = {
+    url = "github:oxalica/rust-overlay";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
 
-  outputs = { self, nixpkgs, nixpkgs-x86_64-darwin }:
+  outputs = { self, nixpkgs, nixpkgs-x86_64-darwin, rust-overlay }:
     let
       systems = [
         "x86_64-linux"
@@ -24,7 +31,11 @@
       forAllSystems = nixpkgs.lib.genAttrs systems;
       nixpkgsFor = system:
         if system == "x86_64-darwin" then nixpkgs-x86_64-darwin else nixpkgs;
-      pkgsFor = system: import (nixpkgsFor system) { inherit system; };
+      pkgsFor = system: import (nixpkgsFor system) {
+        inherit system;
+        overlays = [ rust-overlay.overlays.default ];
+      };
+      rustToolchainFor = pkgs: pkgs.rust-bin.stable.latest.minimal;
     in
     {
       packages = forAllSystems (system:
@@ -32,7 +43,12 @@
           pkgs = pkgsFor system;
           manifest = builtins.fromTOML (builtins.readFile ./Cargo.toml);
           releaseDir = "target/${pkgs.stdenv.hostPlatform.rust.cargoShortTarget}/release";
-          package = pkgs.rustPlatform.buildRustPackage {
+          rustToolchain = rustToolchainFor pkgs;
+          rustPlatform = pkgs.makeRustPlatform {
+            cargo = rustToolchain;
+            rustc = rustToolchain;
+          };
+          package = rustPlatform.buildRustPackage {
             pname = "clipboard-transformer";
             version = manifest.workspace.package.version;
             src = self;
@@ -134,9 +150,8 @@
         {
           default = pkgs.mkShell {
             packages = [
-              pkgs.cargo
+              pkgs.rust-bin.stable.latest.default
               pkgs.pkg-config
-              pkgs.rustc
             ];
           };
         });

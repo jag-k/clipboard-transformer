@@ -10,12 +10,18 @@ The format is based on [Keep a Changelog], and this project follows
 
 ### Changed
 
+- **Build:** Require Rust 1.96 or newer. Extism 1.41 moves the plugin runtime
+  to Wasmtime 49, which needs it. The Nix flake now builds with the official
+  stable toolchain from rust-overlay, because the stable Nixpkgs branches ship
+  an older Rust.
 - **CI:** Cache and verify the v0.1.0 MSI used by the Windows upgrade test to
   reduce repeated release asset downloads. Add `just release-stats` to report
   asset downloads per channel, with the baseline MSI reported separately.
 
 ### Fixed
 
+- **Plugins:** Update the plugin runtime past RUSTSEC-2026-0482, where a path
+  ending in a slash could follow a symlink out of a sandboxed directory.
 - **Tray/macOS:** Keep menu action icons visible on macOS 27, which hides
   SF Symbols by default, while preserving compatibility with older macOS.
 

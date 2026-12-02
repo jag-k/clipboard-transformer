@@ -97,7 +97,7 @@ Launchpad, COPR, and OBS are remote build services. They require source
 packaging, build dependencies, supported target environments, repository
 metadata, and publishing credentials.
 
-The workspace currently declares Rust 1.91. Every selected remote build image
+The workspace currently declares Rust 1.96. Every selected remote build image
 must provide a compatible compiler, or the source package must bootstrap an
 allowed toolchain. Prefer a release source archive containing vendored Cargo
 dependencies so builds do not depend on unrestricted network access or a
