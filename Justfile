@@ -502,6 +502,19 @@ prepare-package-linux:
 [linux]
 [private]
 _package-linux +formats: prepare-package-linux require-packager-linux
+    #!/usr/bin/env sh
+    set -eu
+    # cargo-packager 0.11.8 downloads AppRun with mode 0764 and copies it into
+    # the AppDir, but the current appimagetool rejects an AppRun that others
+    # cannot execute. It reuses a cached tool, so seed one with mode 0755.
+    tools="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
+    apprun="$tools/AppRun-$(uname -m)"
+    if [ ! -e "$apprun" ]; then
+      mkdir -p "$tools"
+      curl -fsSL -o "$apprun" \
+        "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-$(uname -m)"
+    fi
+    chmod 0755 "$apprun"
     APPIMAGE_EXTRACT_AND_RUN=1 cargo-packager --config {{ quote(linux_packager_config) }} {{ formats }}
 
 [doc('Build the Linux Debian package')]
