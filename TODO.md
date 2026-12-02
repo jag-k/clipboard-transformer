@@ -25,8 +25,9 @@ release notes rather than this file.
   references backed by the native credential store. The accepted design leaves
   room for later Bitwarden Secrets Manager, Infisical, Vault/OpenBao, Consul KV,
   and AWS Secrets Manager providers; use the
-  [1Password integration plan](.agents/plans/onepassword-integration.md). Do
-  not invoke the `op` CLI or adopt an unofficial Rust SDK.
+  [1Password integration plan](.agents/plans/onepassword-integration.md). Port
+  the official SDKs' desktop IPC transport to Rust; do not invoke the `op` CLI,
+  add a Go bridge, or adopt an unofficial Rust SDK.
 - [ ] Add a configuration option to disable automatic config hot reload,
   including filesystem watches and periodic import polling, while keeping
   explicit manual reload available.

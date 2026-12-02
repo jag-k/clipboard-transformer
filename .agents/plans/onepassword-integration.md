@@ -149,53 +149,90 @@ its own interval, failure policy, and user-visible security review.
 
 ## Authentication and SDK boundary
 
-Use the official 1Password Go SDK with its desktop-app authorization flow.
+Use the 1Password desktop-app authorization flow that the official SDKs use.
 The 1Password app authorizes the calling process locally; no personal password,
 session token, or `op` CLI invocation is handled by Clipboard Transformer.
 
-Do not depend on `corteq-onepassword` or another unofficial Rust wrapper. The
-reviewed candidate is unsuitable because it is AGPL-3.0-or-later, supports
-only service-account tokens, lacks the Environment API and Windows support,
-and downloads a native library during Cargo builds.
+1Password publishes no Rust SDK. Do not depend on `corteq-onepassword`,
+`onepassword-sdk-unofficial`, or another unofficial Rust wrapper. The first is
+AGPL-3.0-or-later, supports only service-account tokens, lacks the Environment
+API and Windows support, and downloads a native library during Cargo builds.
+The second has a single maintainer and no Windows transport. Port the small
+desktop transport from the official MIT-licensed SDKs instead.
 
 The first implementation targets local desktop-app authorization. Service
 accounts are a separate product/security decision: their token provisioning,
 least-privilege scope, headless use, and logging/redaction contract must be
-designed before support is added.
+designed before support is added. The official SDKs serve them through a
+separately shipped core (a WASM module in Go, a native library in Python), not
+through the desktop transport below.
 
-## Static Go bridge
+## Desktop IPC transport
 
-Keep the language boundary deliberately narrow. A small Go `main` package
-wraps only:
+The official Go, Python, and JavaScript SDKs (v0.5.0, v0.5.0, and v0.6.0 as of
+December 2026) share one desktop transport. Each loads a library that ships
+inside the 1Password desktop app, `libop_sdk_ipc_client` (`.dylib`, `.so`, or
+`op_sdk_ipc_client.dll`), from fixed install locations:
 
-- create/close a client using desktop authorization;
-- resolve one or many `op://` references;
-- retrieve variables for one Environment ID;
-- release a bridge-owned response buffer.
+- macOS: `/Applications/1Password.app/Contents/Frameworks/` and the same path
+  under `~/Applications`;
+- Linux: `/usr/bin/1password/`, `/opt/1Password/`, `/snap/bin/1password/`;
+- Windows: `%USERPROFILE%\AppData\Local\1Password\`, its `app\8\`
+  subdirectory, and `app\8\` under both Program Files directories.
 
-Build it with `go build -buildmode=c-archive`. Cargo links the resulting static
-archive into the final Clipboard Transformer executable, rather than loading a
-sidecar process or shipping a bridge DLL/shared object next to it. This lets
-the 1Password authorization prompt identify Clipboard Transformer itself.
+The library exports two C functions:
 
-The archive and its generated C header are build inputs, not downloaded at
-Cargo build time. Release CI builds a pinned Go module for every supported
-native target, then links it using the platform external linker. CGO and the
-matching cross C toolchain are required for desktop-app authorization.
+```c
+int32_t op_sdk_ipc_send_message(const uint8_t *msg, size_t msg_len,
+                                uint8_t **out_buf, size_t *out_len,
+                                size_t *out_cap);
+void op_sdk_ipc_free_response(uint8_t *buf, size_t len, size_t cap);
+```
 
-Go performs reachability-based removal within its own build. The final Rust
-linker may omit unused archive members and strip symbols, but it cannot perform
-cross-language LTO or inline Go implementation into Rust. Keep the bridge API
-small and apply Go release flags such as `-trimpath` and `-ldflags=-s -w`.
+A request is UTF-8 JSON `{"kind", "account_name", "payload"}`, where `kind` is
+`init_client`, `invoke`, or `release_client` and `payload` is the base64 of an
+inner JSON document. A response is JSON `{"success", "payload"}`, where
+`payload` is an array of byte values holding UTF-8 JSON (a result, or an error
+with a `name` such as `DesktopSessionExpired`, `RateLimitExceeded`, or
+`AuthExpired`). The caller frees every response buffer immediately with the
+returned length and capacity. A non-zero return code is a transport failure:
+-3/-7 on macOS and -2/-5 elsewhere mean the integration is disabled or the
+connection dropped; any other code is internal.
+
+- `init_client` takes the client configuration (`programmingLanguage`,
+  `sdkVersion`, `integrationName`, `integrationVersion`, `os`, `architecture`,
+  and related fields) and returns a numeric client ID.
+- `invoke` takes `{"invocation": {"clientId", "parameters": {"name",
+  "parameters"}}}`. The first increment needs `SecretsResolveAll`
+  (`secret_references`) and `EnvironmentsListSecrets` (`environment_name_id`,
+  `reveal`); `EnvironmentsGetVariables` is deprecated upstream.
+- `release_client` takes the client ID.
+
+On `DesktopSessionExpired` the SDKs initialize a new client once and retry the
+invocation. Keep that behavior, and keep the SDKs' 50 MiB request limit.
+
+Implement this in Rust with `libloading` behind a Cargo feature: no Go
+toolchain, CGO, static archive, sidecar process, or shipped bridge library.
+The 1Password app authorizes the Clipboard Transformer process that loaded the
+library, so its prompt identifies Clipboard Transformer. The ABI and protocol
+are not a published contract. Pin the official SDK release the port follows,
+record it in the transport module, and re-check the three SDKs before each
+release that touches this code. A missing library, missing symbol, or
+unexpected response shape is a redacted, actionable "1Password desktop
+integration unavailable" error, never a crash.
+
+The library and its IPC channel live outside the Flatpak sandbox. The Flatpak
+build does not offer this provider until a sandbox-compatible path is verified.
 
 ## Security and failure behavior
 
-- The bridge accepts and returns length-delimited UTF-8 bytes; no NUL-terminated
-  secret protocol or shell command is used.
+- The transport passes length-delimited UTF-8 bytes; no NUL-terminated secret
+  protocol or shell command is used.
 - Rust owns all logging. It logs operation class and redacted error category,
   never secret values, references, Environment values, or secret-derived
   fingerprints.
-- Go buffers are freed immediately through the bridge API. Rust avoids cloning
+- Library-owned buffers are freed immediately through
+  `op_sdk_ipc_free_response`. Rust avoids cloning
   secrets and clears temporary mutable buffers where practical; ordinary Rust
   `String` values cannot promise complete zeroization, so their lifetime stays
   tightly bounded.
@@ -211,17 +248,17 @@ small and apply Go release flags such as `-trimpath` and `-ldflags=-s -w`.
 Before enabling the feature in a release:
 
 1. Build a proof of concept for macOS arm64, macOS x86_64, Windows x86_64, and
-   Linux x86_64; verify that each final executable has no application-owned
-   bridge shared library beside it.
+   Linux x86_64 against the library shipped with the current 1Password app.
 2. Verify 1Password prompts identify the packaged Clipboard Transformer binary
    and that lock/inactivity revocation behaves as documented.
 3. Test success and redacted failures for a reference, Environment, unavailable
    1Password app, denied authorization, malformed reference, and a changed
    Environment ID.
 4. Add source-tracking/config-loader coverage, desktop reload coverage, and
-   mock bridge contract tests. Keep a separately documented manual live test.
+   contract tests against a mock `op_sdk_ipc_*` library. Keep a separately
+   documented manual live test.
 5. Measure release artifact size and cold/warm startup RSS against a build
-   without the feature. Establish a budget before widening the bridge API.
+   without the feature. Establish a budget before widening the transport API.
 6. Update the generated config schema, `docs/configuration.md`, CLI help where
    applicable, and the Clipboard Transformer rule-maintainer skill in the same
    implementation change.
