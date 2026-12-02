@@ -430,13 +430,17 @@ impl ConfigReloader {
                 "GUI login-shell environment refresh failed; keeping previous snapshot: {warning}"
             ));
         }
+        if let Some(error) = environment.dotenv.secret_failure() {
+            return Err(error);
+        }
         if environment.dotenv_changed {
             logging::event(format!(
-                "dotenv reloaded path={} present={} loaded={} ignored={}",
+                "dotenv reloaded path={} present={} loaded={} ignored={} secrets={}",
                 environment.dotenv.path.display(),
                 environment.dotenv.present,
                 environment.dotenv.loaded_count,
-                environment.dotenv.ignored_count
+                environment.dotenv.ignored_count,
+                environment.dotenv.secret_count
             ));
         }
         let environment_revision = environment.revision;

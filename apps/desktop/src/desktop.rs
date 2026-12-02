@@ -152,12 +152,21 @@ pub fn run() -> Result<()> {
     paths.ensure_plugins_dir()?;
     let (dotenv, _) = platform::environment::load_dotenv_for_config(&config_path);
     logging::event(format!(
-        "dotenv path={} present={} loaded={} ignored={}",
+        "dotenv path={} present={} loaded={} ignored={} secrets={}",
         dotenv.path.display(),
         dotenv.present,
         dotenv.loaded_count,
-        dotenv.ignored_count
+        dotenv.ignored_count,
+        dotenv.secret_count
     ));
+    if let Some(error) = dotenv.secret_failure() {
+        deliver_startup_failure(
+            &config_path,
+            &error,
+            ct_runtime::config::AppConfig::default().disable_for,
+        );
+        return Err(error);
+    }
     logging::event(format!("desktop config={}", config_path.display()));
 
     let catalog = plugins::PluginCatalog::discover(&paths.plugins_dir);

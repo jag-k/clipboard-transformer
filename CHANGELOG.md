@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog], and this project follows
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
 
+### Added
+
+- **Secrets:** Reference secrets from `.env` as `secret://os/<name>` instead of
+  storing them in plain text. `clipboard-transformer secrets set`, `delete`,
+  and `list` manage them in the macOS Keychain, Windows Credential Manager, or
+  Linux Secret Service, with an explicit private-file fallback when none is
+  available. An unresolved reference is reported by variable name and never
+  passed through as text.
+
 ### Changed
 
 - **Build:** Require Rust 1.96 or newer. Extism 1.41 moves the plugin runtime

@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 jiff.workspace = true
+rpassword = "7.5"
 clap.workspace = true
 ct-clipboard = { workspace = true, features = ["native"] }
 ct-core.workspace = true

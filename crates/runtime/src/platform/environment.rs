@@ -13,6 +13,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 
+use crate::secrets::{
+    LocalSecretStore, SecretError, SecretErrorKind, SecretReference, SecretResolver, SecretValue,
+};
+
 static DOTENV: OnceLock<RwLock<DotenvSnapshot>> = OnceLock::new();
 static ENVIRONMENT_REVISION: AtomicU64 = AtomicU64::new(0);
 
@@ -28,6 +32,38 @@ pub struct DotenvReport {
     pub present: bool,
     pub loaded_count: usize,
     pub ignored_count: usize,
+    /// Entries whose value was a secret reference that resolved.
+    pub secret_count: usize,
+    /// Entries whose secret reference did not resolve. While any exist, the
+    /// previous `.env` snapshot stays active.
+    pub secret_errors: Vec<DotenvSecretError>,
+}
+
+/// A `.env` entry whose secret reference could not be resolved. It names the
+/// variable, never its value or reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotenvSecretError {
+    pub variable: String,
+    pub error: SecretError,
+}
+
+impl DotenvReport {
+    /// An error describing unresolved secret references, if there are any.
+    pub fn secret_failure(&self) -> Option<anyhow::Error> {
+        if self.secret_errors.is_empty() {
+            return None;
+        }
+        let details = self
+            .secret_errors
+            .iter()
+            .map(|failure| format!("{}: {}", failure.variable, failure.error))
+            .collect::<Vec<_>>()
+            .join("; ");
+        Some(anyhow::anyhow!(
+            "cannot resolve secret references in {}: {details}",
+            self.path.display()
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -714,12 +750,12 @@ pub fn refresh_for_config(
 }
 
 pub fn load_dotenv_for_config(config_path: &Path) -> (DotenvReport, bool) {
-    let path = config_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(".env");
+    let path = dotenv_path(config_path);
     let present = path.exists();
-    let read = read_dotenv(&path);
+    let mut read = read_dotenv(&path);
+    let secrets = resolve_dotenv_secrets(&mut read.values, &|reference| {
+        secret_resolver()?.resolve(reference)
+    });
     let next = DotenvSnapshot {
         path: path.clone(),
         values: read.values,
@@ -728,8 +764,12 @@ pub fn load_dotenv_for_config(config_path: &Path) -> (DotenvReport, bool) {
         let mut snapshot = snapshot
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let changed = *snapshot != next;
-        *snapshot = next;
+        // An unresolved secret keeps the previous snapshot, matching a failed
+        // config reload: the running engine keeps its last valid environment.
+        let changed = secrets.errors.is_empty() && *snapshot != next;
+        if changed {
+            *snapshot = next;
+        }
         changed
     } else {
         let changed = !next.values.is_empty();
@@ -745,9 +785,67 @@ pub fn load_dotenv_for_config(config_path: &Path) -> (DotenvReport, bool) {
             present,
             loaded_count: dotenv_values().len(),
             ignored_count: read.ignored_count,
+            secret_count: secrets.resolved,
+            secret_errors: secrets.errors,
         },
         changed,
     )
+}
+
+#[derive(Debug, Default)]
+struct DotenvSecrets {
+    resolved: usize,
+    errors: Vec<DotenvSecretError>,
+}
+
+/// Replaces every complete secret-reference value with its secret.
+///
+/// An entry whose reference does not resolve is removed, so a reference is
+/// never exported as a literal string to plugins or child processes.
+fn resolve_dotenv_secrets(
+    values: &mut BTreeMap<OsString, OsString>,
+    resolve: &dyn Fn(&SecretReference) -> Result<SecretValue, SecretError>,
+) -> DotenvSecrets {
+    let mut secrets = DotenvSecrets::default();
+    values.retain(|name, value| {
+        let Some(reference) = value.to_str().and_then(SecretReference::parse) else {
+            return true;
+        };
+        match reference.and_then(|reference| resolve(&reference)) {
+            Ok(secret) => {
+                *value = OsString::from(secret.expose());
+                secrets.resolved += 1;
+                true
+            }
+            Err(error) => {
+                secrets.errors.push(DotenvSecretError {
+                    variable: name.to_string_lossy().into_owned(),
+                    error,
+                });
+                false
+            }
+        }
+    });
+    secrets
+}
+
+/// The host's secret resolver, opened on first use so a `.env` without
+/// references never touches the credential store.
+fn secret_resolver() -> Result<&'static SecretResolver, SecretError> {
+    static RESOLVER: OnceLock<Option<SecretResolver>> = OnceLock::new();
+    RESOLVER
+        .get_or_init(|| {
+            crate::config::ConfigPaths::resolve()
+                .ok()
+                .map(|paths| SecretResolver::new(LocalSecretStore::open(&paths.state_dir)))
+        })
+        .as_ref()
+        .ok_or_else(|| {
+            SecretError::with_context(
+                SecretErrorKind::StoreUnavailable,
+                "cannot resolve the state directory",
+            )
+        })
 }
 
 pub fn dotenv_path(config_path: &Path) -> PathBuf {
@@ -848,6 +946,88 @@ pub fn configure_command(command: &mut Command) {
         let mut environment = dotenv;
         environment.extend(std::env::vars_os());
         command.env_clear().envs(environment);
+    }
+}
+
+#[cfg(test)]
+mod dotenv_secret_tests {
+    use super::*;
+
+    fn values(entries: &[(&str, &str)]) -> BTreeMap<OsString, OsString> {
+        entries
+            .iter()
+            .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+            .collect()
+    }
+
+    fn resolve(reference: &SecretReference) -> Result<SecretValue, SecretError> {
+        match reference {
+            SecretReference::Local(name) if name == "known" => {
+                Ok(SecretValue::new("resolved".into()))
+            }
+            SecretReference::Local(_) => Err(SecretError::new(SecretErrorKind::NotFound)),
+            SecretReference::OnePassword(_) => {
+                Err(SecretError::new(SecretErrorKind::ProviderUnavailable))
+            }
+        }
+    }
+
+    #[test]
+    fn complete_references_resolve_and_literals_stay() {
+        let mut env = values(&[
+            ("TOKEN", "secret://os/known"),
+            ("PLAIN", "value"),
+            ("EMBEDDED", "prefix secret://os/known"),
+        ]);
+        let secrets = resolve_dotenv_secrets(&mut env, &resolve);
+        assert_eq!(secrets.resolved, 1);
+        assert!(secrets.errors.is_empty());
+        assert_eq!(
+            env,
+            values(&[
+                ("TOKEN", "resolved"),
+                ("PLAIN", "value"),
+                ("EMBEDDED", "prefix secret://os/known"),
+            ])
+        );
+    }
+
+    #[test]
+    fn unresolved_references_are_removed_and_reported_by_variable() {
+        let mut env = values(&[
+            ("MISSING", "secret://os/missing"),
+            ("OP", "op://Private/item/field"),
+            ("TYPO", "secret://vault/x"),
+            ("PLAIN", "value"),
+        ]);
+        let secrets = resolve_dotenv_secrets(&mut env, &resolve);
+        assert_eq!(env, values(&[("PLAIN", "value")]));
+        let failed: Vec<_> = secrets
+            .errors
+            .iter()
+            .map(|failure| (failure.variable.as_str(), failure.error.kind))
+            .collect();
+        assert_eq!(
+            failed,
+            vec![
+                ("MISSING", SecretErrorKind::NotFound),
+                ("OP", SecretErrorKind::ProviderUnavailable),
+                ("TYPO", SecretErrorKind::UnknownProvider),
+            ]
+        );
+        let report = DotenvReport {
+            path: PathBuf::from(".env"),
+            present: true,
+            loaded_count: 1,
+            ignored_count: 0,
+            secret_count: 0,
+            secret_errors: secrets.errors,
+        };
+        let message = format!("{:#}", report.secret_failure().unwrap());
+        assert!(message.contains("MISSING"));
+        for reference in ["secret://os/missing", "secret://vault/x", "op://Private"] {
+            assert!(!message.contains(reference), "{message}");
+        }
     }
 }
 

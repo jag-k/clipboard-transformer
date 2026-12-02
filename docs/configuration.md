@@ -210,6 +210,33 @@ shell, then overlay `.env`, then the original GUI environment.
 
 Use `.env` for plugin settings such as `${GITLAB_TOKEN}`. Do not commit secrets.
 
+### Secrets
+
+Keep secret values out of `.env` with a secret reference. A `.env` value that is
+exactly `secret://os/<name>` is replaced by the secret stored under that name:
+
+```sh
+clipboard-transformer secrets set gitlab-token
+```
+
+```sh
+# .env
+GITLAB_TOKEN=secret://os/gitlab-token
+```
+
+Secrets live in the macOS Keychain, Windows Credential Manager, or the Linux
+Secret Service. When none is available, for example in a Flatpak sandbox
+without Secret Service access, `secrets set` says so and keeps the value in a
+file readable only by you in the state directory. `secrets list` shows names
+and locations; no command prints a value.
+
+Only a complete value is a reference: `prefix secret://os/x` stays literal. A
+value that starts with `secret://` but names an unknown provider or a missing
+secret is an error, never passed through as text. 1Password `op://` references
+are recognized but not supported yet. An unresolved reference stops startup or
+a CLI command with the variable name and reason; a desktop reload keeps the
+previous environment and rules.
+
 ## Validate changes
 
 ```sh

@@ -112,6 +112,39 @@ enum CommandKind {
         #[command(subcommand)]
         command: GroupsCommand,
     },
+    /// Store application-local secrets for `secret://os/<name>` references.
+    #[command(
+        after_help = "Values are read from the terminal without echo, or from stdin \
+                      when it is not a terminal. No command prints a stored value.\n\n\
+                      Examples:\n  \
+                      clipboard-transformer secrets set github-token\n  \
+                      printf '%s' \"$TOKEN\" | clipboard-transformer secrets set github-token\n  \
+                      clipboard-transformer secrets list\n  \
+                      clipboard-transformer secrets delete github-token\n\n\
+                      Reference a secret from the .env file beside the config:\n  \
+                      GITHUB_TOKEN=secret://os/github-token"
+    )]
+    Secrets {
+        #[command(subcommand)]
+        command: SecretsCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SecretsCommand {
+    /// Store or replace a secret.
+    Set {
+        /// Secret name: 1-128 ASCII letters, digits, '.', '_', or '-'.
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+    /// Delete a secret.
+    Delete {
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+    /// List stored secret names and where they are kept, without values.
+    List,
 }
 
 #[derive(Debug, Subcommand)]
@@ -383,6 +416,7 @@ fn run_cli(cli: Cli) -> Result<()> {
         } => transform(source.as_deref(), preview, input_format.as_deref(), inputs),
         CommandKind::Plugin { command } => run_plugin_command(command),
         CommandKind::Groups { command } => run_groups_command(command),
+        CommandKind::Secrets { command } => run_secrets_command(command),
     }
 }
 
@@ -577,7 +611,10 @@ fn load_cli_config_with_group_state_recovery(
         )
     } else {
         let config_path = resolve_config(inputs.config_file.clone())?;
-        ct_runtime::platform::environment::load_dotenv_for_config(&config_path);
+        let (dotenv, _) = ct_runtime::platform::environment::load_dotenv_for_config(&config_path);
+        if let Some(error) = dotenv.secret_failure() {
+            return Err(error);
+        }
         let loaded = load_config_with_options(
             &config_path,
             ConfigLoadOptions {
@@ -1340,6 +1377,10 @@ fn doctor() -> Result<()> {
     println!("tray={}", capabilities.tray);
     println!("autostart={}", capabilities.autostart);
     println!("source_app_metadata={}", capabilities.source_app_metadata);
+    if let Ok(paths) = ConfigPaths::resolve() {
+        let store = ct_runtime::secrets::LocalSecretStore::open(&paths.state_dir);
+        println!("secret_store={}", store.backend());
+    }
     #[cfg(target_os = "linux")]
     {
         let diagnostics =
@@ -1456,6 +1497,78 @@ fn listed_group_ids(
         .values()
         .flat_map(|groups| groups.iter().cloned())
         .collect()
+}
+
+fn run_secrets_command(command: SecretsCommand) -> Result<()> {
+    use ct_runtime::secrets::{validate_secret_name, LocalSecretStore};
+
+    let paths = ConfigPaths::resolve()?;
+    let store = LocalSecretStore::open(&paths.state_dir);
+    match command {
+        SecretsCommand::Set { name } => {
+            validate_secret_name(&name)?;
+            let value = read_secret_value(&name)?;
+            if value.expose().is_empty() {
+                bail!("refusing to store an empty secret");
+            }
+            let backend = store.set(&name, &value)?;
+            println!("stored {name} in {backend}");
+            if !backend.is_native() {
+                eprintln!(
+                    "warning: no system credential store is available; the secret is in a file \
+                     readable only by you under {}",
+                    paths.state_dir.join("secrets").display()
+                );
+            }
+            println!("reference: secret://os/{name}");
+        }
+        SecretsCommand::Delete { name } => {
+            if store.delete(&name)? {
+                println!("deleted {name}");
+            } else {
+                bail!("no secret named {name}");
+            }
+        }
+        SecretsCommand::List => {
+            println!("store: {}", store.backend());
+            let secrets = store.list()?;
+            if secrets.is_empty() {
+                println!("no secrets");
+            }
+            for secret in secrets {
+                let updated = i64::try_from(secret.updated_at_unix)
+                    .ok()
+                    .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
+                    .map_or_else(|| "unknown".to_owned(), rfc3339);
+                println!("{}\t{}\tupdated {updated}", secret.name, secret.backend);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads a secret without echo from a terminal, or all of stdin otherwise.
+fn read_secret_value(name: &str) -> Result<ct_runtime::secrets::SecretValue> {
+    use std::io::IsTerminal;
+
+    let mut value = if std::io::stdin().is_terminal() {
+        rpassword::prompt_password(format!("value for {name}: ")).context("read secret")?
+    } else {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .context("read secret from stdin")?;
+        text
+    };
+    // `echo value | … secrets set` adds one line ending that is not part of
+    // the secret; anything else is kept byte-for-byte.
+    if value.ends_with('\n') {
+        value.pop();
+        if value.ends_with('\r') {
+            value.pop();
+        }
+    }
+    Ok(ct_runtime::secrets::SecretValue::new(value))
 }
 
 fn run_groups_command(command: GroupsCommand) -> Result<()> {
@@ -1757,7 +1870,10 @@ fn initialize_plugins_for_cli(paths: &ConfigPaths) -> Result<ct_runtime::plugins
     // config must not make plugin diagnostics unavailable.
     let plugins = resolve_config(None)
         .and_then(|path| {
-            ct_runtime::platform::environment::load_dotenv_for_config(&path);
+            let (dotenv, _) = ct_runtime::platform::environment::load_dotenv_for_config(&path);
+            if let Some(error) = dotenv.secret_failure() {
+                eprintln!("warning: {error:#}");
+            }
             load_config_with_options(
                 path,
                 ConfigLoadOptions {

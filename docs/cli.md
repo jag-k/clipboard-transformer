@@ -22,6 +22,7 @@ users, scripts, diagnostics, and integrations.
 | `transform --preview [config source]` | Show the current clipboard transformation without writing it. `--dry-run` is an alias. |
 | `transform - [config source] [--input-format value]` | Read UTF-8 stdin and write only the final text to stdout. |
 | `plugin ...` | Install, inspect, diagnose, list, or reload plugins. |
+| `secrets set\|delete\|list` | Manage application-local secrets for `secret://os/<name>` references in `.env`. |
 
 Run `clipboard-transformer <command> --help` for complete option details.
 

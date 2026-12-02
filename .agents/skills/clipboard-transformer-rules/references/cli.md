@@ -27,6 +27,9 @@ uses the same config-source contract:
 | `groups disable <id>` | config, file, inline, or system | Persist a group as disabled; the id may be unused by rules so far. |
 | `clipboard inspect` | system config/state | Describe the persisted latest item or explicitly read the clipboard. |
 | `doctor` | system paths | Print platform capabilities and path diagnostics. |
+| `secrets set <name>` | none | Store a secret read without echo (or from stdin) for `secret://os/<name>`. |
+| `secrets delete <name>` | none | Delete a stored secret. |
+| `secrets list` | none | List secret names and stores; never prints values. |
 
 `config check`, `rules list`, `rules view effective`, `transform`, `groups`,
 and `clipboard watch` also accept `--plugin-dir <path>` and `--state-dir <path>`.

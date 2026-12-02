@@ -6,6 +6,7 @@ pub mod logging;
 pub mod platform;
 pub mod plugins;
 pub mod rules;
+pub mod secrets;
 pub mod state;
 
 /// Windows AppUserModelID and general application identity, shared by the toast
