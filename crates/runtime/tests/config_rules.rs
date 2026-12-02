@@ -1485,7 +1485,7 @@ fn generated_schema_constrains_ignore_imported_groups_to_boolean_or_string_list(
 
 #[test]
 fn default_config_removes_tracking_query_params() {
-    let config: ct_runtime::ConfigDocument = serde_yaml::from_str(DEFAULT_CONFIG_YAML).unwrap();
+    let config: ct_runtime::ConfigDocument = serde_norway::from_str(DEFAULT_CONFIG_YAML).unwrap();
     let mut engine = RuleEngine::compile(config.rules).unwrap();
     let result = engine
         .apply(&ClipboardItem::from_text(
@@ -1501,7 +1501,7 @@ fn default_config_removes_tracking_query_params() {
 
 #[test]
 fn default_config_enables_notifications() {
-    let config: ct_runtime::ConfigDocument = serde_yaml::from_str(DEFAULT_CONFIG_YAML).unwrap();
+    let config: ct_runtime::ConfigDocument = serde_norway::from_str(DEFAULT_CONFIG_YAML).unwrap();
 
     assert!(config.config.notifications.startup);
     assert!(config.config.notifications.reload_success);
@@ -1512,7 +1512,7 @@ fn default_config_enables_notifications() {
 
 #[test]
 fn default_config_removes_tracking_query_params_by_pattern() {
-    let config: ct_runtime::ConfigDocument = serde_yaml::from_str(DEFAULT_CONFIG_YAML).unwrap();
+    let config: ct_runtime::ConfigDocument = serde_norway::from_str(DEFAULT_CONFIG_YAML).unwrap();
     let mut engine = RuleEngine::compile(config.rules).unwrap();
     let result = engine
         .apply(&ClipboardItem::from_text(
@@ -1525,7 +1525,7 @@ fn default_config_removes_tracking_query_params_by_pattern() {
 
 #[test]
 fn default_config_shortens_youtube_watch_without_extra_params() {
-    let config: ct_runtime::ConfigDocument = serde_yaml::from_str(DEFAULT_CONFIG_YAML).unwrap();
+    let config: ct_runtime::ConfigDocument = serde_norway::from_str(DEFAULT_CONFIG_YAML).unwrap();
     let mut engine = RuleEngine::compile(config.rules).unwrap();
     let result = engine
         .apply(&ClipboardItem::from_text(
@@ -1538,7 +1538,7 @@ fn default_config_shortens_youtube_watch_without_extra_params() {
 
 #[test]
 fn default_config_keeps_youtube_playlist_urls_intact() {
-    let config: ct_runtime::ConfigDocument = serde_yaml::from_str(DEFAULT_CONFIG_YAML).unwrap();
+    let config: ct_runtime::ConfigDocument = serde_norway::from_str(DEFAULT_CONFIG_YAML).unwrap();
     let mut engine = RuleEngine::compile(config.rules).unwrap();
 
     assert!(engine
@@ -1550,7 +1550,7 @@ fn default_config_keeps_youtube_playlist_urls_intact() {
 
 #[test]
 fn default_config_removes_youtu_be_share_token() {
-    let config: ct_runtime::ConfigDocument = serde_yaml::from_str(DEFAULT_CONFIG_YAML).unwrap();
+    let config: ct_runtime::ConfigDocument = serde_norway::from_str(DEFAULT_CONFIG_YAML).unwrap();
     let mut engine = RuleEngine::compile(config.rules).unwrap();
     let result = engine
         .apply(&ClipboardItem::from_text(

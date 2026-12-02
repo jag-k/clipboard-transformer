@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog], and this project follows
   to Wasmtime 49, which needs it. The Nix flake now builds with the official
   stable toolchain from rust-overlay, because the stable Nixpkgs branches ship
   an older Rust.
+- **Config:** Parse YAML with `serde_norway`, the maintained fork of the
+  deprecated `serde_yaml`. YAML parsing and error messages are unchanged.
 - **CI:** Cache and verify the v0.1.0 MSI used by the Windows upgrade test to
   reduce repeated release asset downloads. Add `just release-stats` to report
   asset downloads per channel, with the baseline MSI reported separately.

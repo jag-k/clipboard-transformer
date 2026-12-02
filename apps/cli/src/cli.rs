@@ -845,7 +845,7 @@ fn print_rule_view(inputs: ConfigInputs, view: RulesView, format: RuleViewFormat
     };
     match format {
         RuleViewFormat::Json => println!("{}", serde_json::to_string_pretty(&output)?),
-        RuleViewFormat::Yaml => print!("{}", serde_yaml::to_string(&output)?),
+        RuleViewFormat::Yaml => print!("{}", serde_norway::to_string(&output)?),
     }
     Ok(())
 }
@@ -1802,28 +1802,28 @@ fn print_plugin_issues(status: &ct_runtime::plugins::PluginStatus) {
 fn plugin_config_example(manifest: &ct_plugin_api::PluginManifest) -> Result<String> {
     use ct_plugin_api::CapabilityKind;
 
-    let mut permissions = serde_yaml::Mapping::new();
+    let mut permissions = serde_norway::Mapping::new();
     if manifest.requests_capability(CapabilityKind::Http) {
-        permissions.insert("http".into(), serde_yaml::to_value(["example.com"])?);
+        permissions.insert("http".into(), serde_norway::to_value(["example.com"])?);
     }
     if manifest.requests_capability(CapabilityKind::EnvExpansion) {
         permissions.insert("env_expansion".into(), true.into());
     }
-    let mut plugin_entry = serde_yaml::Mapping::new();
+    let mut plugin_entry = serde_norway::Mapping::new();
     if !permissions.is_empty() {
         plugin_entry.insert(
             "permissions".into(),
-            serde_yaml::Value::Mapping(permissions),
+            serde_norway::Value::Mapping(permissions),
         );
     }
     plugin_entry.insert(
         "settings".into(),
-        serde_yaml::Value::Mapping(Default::default()),
+        serde_norway::Value::Mapping(Default::default()),
     );
-    let mut plugins = serde_yaml::Mapping::new();
+    let mut plugins = serde_norway::Mapping::new();
     plugins.insert(
         manifest.id.clone().into(),
-        serde_yaml::Value::Mapping(plugin_entry),
+        serde_norway::Value::Mapping(plugin_entry),
     );
 
     let mut rules = Vec::new();
@@ -1835,37 +1835,37 @@ fn plugin_config_example(manifest: &ct_plugin_api::PluginManifest) -> Result<Str
                 "id": format!("{}-example", rule.rule_type),
             })
         });
-        let example = serde_yaml::to_value(example)?;
+        let example = serde_norway::to_value(example)?;
         rules.push(prioritize_rule_example_fields(example));
     }
 
-    let mut document = serde_yaml::Mapping::new();
-    document.insert("plugins".into(), serde_yaml::Value::Mapping(plugins));
-    document.insert("rules".into(), serde_yaml::Value::Sequence(rules));
+    let mut document = serde_norway::Mapping::new();
+    document.insert("plugins".into(), serde_norway::Value::Mapping(plugins));
+    document.insert("rules".into(), serde_norway::Value::Sequence(rules));
     Ok(format_yaml_example(
-        &serde_yaml::Value::Mapping(document),
+        &serde_norway::Value::Mapping(document),
         0,
     ))
 }
 
-fn prioritize_rule_example_fields(value: serde_yaml::Value) -> serde_yaml::Value {
-    let serde_yaml::Value::Mapping(mut source) = value else {
+fn prioritize_rule_example_fields(value: serde_norway::Value) -> serde_norway::Value {
+    let serde_norway::Value::Mapping(mut source) = value else {
         return value;
     };
-    let mut ordered = serde_yaml::Mapping::new();
+    let mut ordered = serde_norway::Mapping::new();
     for key in ["type", "id"] {
-        let key = serde_yaml::Value::String(key.to_string());
+        let key = serde_norway::Value::String(key.to_string());
         if let Some(value) = source.remove(&key) {
             ordered.insert(key, value);
         }
     }
     ordered.extend(source);
-    serde_yaml::Value::Mapping(ordered)
+    serde_norway::Value::Mapping(ordered)
 }
 
-fn format_yaml_example(value: &serde_yaml::Value, indent: usize) -> String {
+fn format_yaml_example(value: &serde_norway::Value, indent: usize) -> String {
     match value {
-        serde_yaml::Value::Mapping(mapping) => mapping
+        serde_norway::Value::Mapping(mapping) => mapping
             .iter()
             .map(|(key, value)| {
                 let key = yaml_scalar(key);
@@ -1884,10 +1884,10 @@ fn format_yaml_example(value: &serde_yaml::Value, indent: usize) -> String {
                 }
             })
             .collect(),
-        serde_yaml::Value::Sequence(sequence) => sequence
+        serde_norway::Value::Sequence(sequence) => sequence
             .iter()
             .map(|value| match value {
-                serde_yaml::Value::Mapping(mapping) if !mapping.is_empty() => {
+                serde_norway::Value::Mapping(mapping) if !mapping.is_empty() => {
                     let mut entries = mapping.iter();
                     let (key, first_value) = entries.next().expect("mapping is not empty");
                     let mut output = if is_inline_yaml_value(first_value) {
@@ -1938,25 +1938,25 @@ fn format_yaml_example(value: &serde_yaml::Value, indent: usize) -> String {
     }
 }
 
-fn is_inline_yaml_value(value: &serde_yaml::Value) -> bool {
+fn is_inline_yaml_value(value: &serde_norway::Value) -> bool {
     match value {
-        serde_yaml::Value::Mapping(mapping) => mapping.is_empty(),
-        serde_yaml::Value::Sequence(sequence) => sequence.iter().all(is_yaml_scalar),
+        serde_norway::Value::Mapping(mapping) => mapping.is_empty(),
+        serde_norway::Value::Sequence(sequence) => sequence.iter().all(is_yaml_scalar),
         value => is_yaml_scalar(value),
     }
 }
 
-fn is_yaml_scalar(value: &serde_yaml::Value) -> bool {
+fn is_yaml_scalar(value: &serde_norway::Value) -> bool {
     !matches!(
         value,
-        serde_yaml::Value::Mapping(_) | serde_yaml::Value::Sequence(_)
+        serde_norway::Value::Mapping(_) | serde_norway::Value::Sequence(_)
     )
 }
 
-fn format_inline_yaml(value: &serde_yaml::Value) -> String {
+fn format_inline_yaml(value: &serde_norway::Value) -> String {
     match value {
-        serde_yaml::Value::Mapping(mapping) if mapping.is_empty() => "{}".to_string(),
-        serde_yaml::Value::Sequence(sequence) => format!(
+        serde_norway::Value::Mapping(mapping) if mapping.is_empty() => "{}".to_string(),
+        serde_norway::Value::Sequence(sequence) => format!(
             "[{}]",
             sequence
                 .iter()
@@ -1968,8 +1968,8 @@ fn format_inline_yaml(value: &serde_yaml::Value) -> String {
     }
 }
 
-fn yaml_scalar(value: &serde_yaml::Value) -> String {
-    serde_yaml::to_string(value)
+fn yaml_scalar(value: &serde_norway::Value) -> String {
+    serde_norway::to_string(value)
         .expect("YAML value serializes")
         .trim()
         .trim_start_matches("---\n")
@@ -2761,7 +2761,7 @@ rules:
 
     #[test]
     fn plugin_examples_put_identity_first_and_format_short_lists_inline() {
-        let value = serde_yaml::to_value(serde_json::json!({
+        let value = serde_norway::to_value(serde_json::json!({
             "hosts": ["gitlab.example.com"],
             "id": "example-rule",
             "kinds": ["tree", "blob"],
@@ -2770,7 +2770,7 @@ rules:
         }))
         .unwrap();
         let value = prioritize_rule_example_fields(value);
-        let yaml = format_yaml_example(&serde_yaml::Value::Sequence(vec![value]), 2);
+        let yaml = format_yaml_example(&serde_norway::Value::Sequence(vec![value]), 2);
 
         assert_eq!(
             yaml,
@@ -2782,13 +2782,13 @@ rules:
                 "    kinds: [tree, blob]\n",
             )
         );
-        let parsed: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
-        assert!(matches!(parsed, serde_yaml::Value::Sequence(_)));
+        let parsed: serde_norway::Value = serde_norway::from_str(&yaml).unwrap();
+        assert!(matches!(parsed, serde_norway::Value::Sequence(_)));
     }
 
     #[test]
     fn plugin_example_formatter_indents_nested_mappings_and_sequences() {
-        let value = serde_yaml::to_value(serde_json::json!({
+        let value = serde_norway::to_value(serde_json::json!({
             "plugins": {
                 "example.plugin": {
                     "permissions": {"http": ["example.com"]},
@@ -2809,6 +2809,6 @@ rules:
                 "    settings: {}\n",
             )
         );
-        assert!(serde_yaml::from_str::<serde_yaml::Value>(&yaml).is_ok());
+        assert!(serde_norway::from_str::<serde_norway::Value>(&yaml).is_ok());
     }
 }

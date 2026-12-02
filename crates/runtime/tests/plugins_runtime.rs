@@ -159,7 +159,7 @@ fn example_plugin_initializes_and_transforms_clipboard_text() {
     assert!(set.statuses()[0].issues.is_empty());
     assert!(!set.statuses()[0].requires_attention());
 
-    let rule: ct_runtime::config::ConfigDocument = serde_yaml::from_str(
+    let rule: ct_runtime::config::ConfigDocument = serde_norway::from_str(
         r#"
 rules:
   - type: dev.jagk.gitlab/project
@@ -470,7 +470,7 @@ rules:
         ClipboardItem::from_text("https://gitlab.example.com/acme/platform/widget/-/unknown-area");
     assert!(engine.try_apply(&unconfigured).unwrap().is_none());
 
-    let custom: ct_runtime::config::ConfigDocument = serde_yaml::from_str(
+    let custom: ct_runtime::config::ConfigDocument = serde_norway::from_str(
         r#"
 rules:
   - type: dev.jagk.gitlab/project
@@ -520,7 +520,7 @@ rules:
     comment_display: {mode}
 "#
         );
-        let document: ct_runtime::config::ConfigDocument = serde_yaml::from_str(&yaml).unwrap();
+        let document: ct_runtime::config::ConfigDocument = serde_norway::from_str(&yaml).unwrap();
         let (mut comment_engine, skipped) =
             RuleEngine::compile_with_external(document.rules, set.providers()).unwrap();
         assert!(skipped.is_empty(), "{skipped:?}");
@@ -568,7 +568,7 @@ fn referenced_example_plugin_is_initialized_lazily() {
         return;
     };
     let dir = write_plugin_dir(&module);
-    let document: ct_runtime::config::ConfigDocument = serde_yaml::from_str(
+    let document: ct_runtime::config::ConfigDocument = serde_norway::from_str(
         r#"
 rules:
   - type: ruleset
@@ -599,7 +599,7 @@ fn invalid_plugin_rule_settings_are_skipped_with_a_reason() {
     let set =
         PluginCatalog::discover(dir.path()).initialize(&BTreeMap::new(), &PluginLimits::default());
 
-    let document: ct_runtime::config::ConfigDocument = serde_yaml::from_str(
+    let document: ct_runtime::config::ConfigDocument = serde_norway::from_str(
         r#"
 rules:
   - type: dev.jagk.gitlab/mr
@@ -678,7 +678,7 @@ fn declared_grants_flow_through_and_env_expansion_resolves_tokens() {
 
     // The example plugin requests http and env-expansion, so both grants
     // become effective and the expanded token reaches the plugin.
-    let configs: BTreeMap<String, ct_runtime::plugins::PluginConfig> = serde_yaml::from_str(
+    let configs: BTreeMap<String, ct_runtime::plugins::PluginConfig> = serde_norway::from_str(
         r#"
 dev.jagk.gitlab:
   permissions:
@@ -710,7 +710,7 @@ fn failed_required_env_expansion_blocks_the_plugin_without_running_it() {
     };
     let dir = write_plugin_dir(&module);
 
-    let configs: BTreeMap<String, ct_runtime::plugins::PluginConfig> = serde_yaml::from_str(
+    let configs: BTreeMap<String, ct_runtime::plugins::PluginConfig> = serde_norway::from_str(
         r#"
 dev.jagk.gitlab:
   permissions:
@@ -747,7 +747,7 @@ fn ungranted_instance_reports_informational_issue_and_falls_back_offline() {
     // An instance with a token but no HTTP hosts: the plugin stays operational,
     // reports an informational issue, and Extism rejects the attempted request
     // before transform falls back to the offline label.
-    let configs: BTreeMap<String, ct_runtime::plugins::PluginConfig> = serde_yaml::from_str(
+    let configs: BTreeMap<String, ct_runtime::plugins::PluginConfig> = serde_norway::from_str(
         r#"
 dev.jagk.gitlab:
   settings:
@@ -767,7 +767,7 @@ dev.jagk.gitlab:
     assert!(!status.requires_attention());
 
     // Rule hosts default to the configured instance hosts.
-    let document: ct_runtime::config::ConfigDocument = serde_yaml::from_str(
+    let document: ct_runtime::config::ConfigDocument = serde_norway::from_str(
         r#"
 rules:
   - type: dev.jagk.gitlab/mr

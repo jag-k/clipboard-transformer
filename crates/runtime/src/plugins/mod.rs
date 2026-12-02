@@ -626,7 +626,8 @@ mod tests {
             serde_json::json!([{"kind": "http"}, {"kind": "env-expansion"}]),
         );
         let permissions: PluginPermissions =
-            serde_yaml::from_str("http: [\"gitlab.example.com\"]\nenv_expansion: true\n").unwrap();
+            serde_norway::from_str("http: [\"gitlab.example.com\"]\nenv_expansion: true\n")
+                .unwrap();
         let mut issues = Vec::new();
         let granted = resolve_grants(&manifest, &permissions, &mut issues);
         assert!(issues.is_empty(), "{issues:?}");
@@ -638,7 +639,8 @@ mod tests {
     fn undeclared_grants_warn_and_do_not_grant() {
         let manifest = manifest("dev.example.test", serde_json::json!([]));
         let permissions: PluginPermissions =
-            serde_yaml::from_str("http: [\"gitlab.example.com\"]\nenv_expansion: true\n").unwrap();
+            serde_norway::from_str("http: [\"gitlab.example.com\"]\nenv_expansion: true\n")
+                .unwrap();
         let mut issues = Vec::new();
         let granted = resolve_grants(&manifest, &permissions, &mut issues);
         assert_eq!(granted, ResolvedGrants::default());
@@ -650,7 +652,7 @@ mod tests {
     fn extism_host_globs_are_passed_through_verbatim() {
         let manifest = manifest("dev.example.test", serde_json::json!([{"kind": "http"}]));
         let permissions: PluginPermissions =
-            serde_yaml::from_str("http: [\"*.example.com\", \"*\"]\n").unwrap();
+            serde_norway::from_str("http: [\"*.example.com\", \"*\"]\n").unwrap();
         let mut issues = Vec::new();
         let granted = resolve_grants(&manifest, &permissions, &mut issues);
         assert!(issues.is_empty(), "{issues:?}");

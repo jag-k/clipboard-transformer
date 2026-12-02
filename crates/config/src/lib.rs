@@ -223,7 +223,7 @@ impl ConfigFormat {
 /// the responsibility of the caller.
 pub fn parse_document(text: &str, format: ConfigFormat) -> Result<ConfigDocument> {
     match format {
-        ConfigFormat::Yaml => serde_yaml::from_str(text).context("parse YAML config"),
+        ConfigFormat::Yaml => serde_norway::from_str(text).context("parse YAML config"),
         ConfigFormat::Toml => toml::from_str(text).context("parse TOML config"),
     }
 }
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn plugin_config_parses_settings_and_permissions() {
-        let config: PluginConfig = serde_yaml::from_str(
+        let config: PluginConfig = serde_norway::from_str(
             r#"
 permissions:
   http:
@@ -302,7 +302,7 @@ settings:
 
     #[test]
     fn unknown_permission_keys_are_rejected() {
-        let error = serde_yaml::from_str::<PluginConfig>("permissions:\n  sockets: true\n")
+        let error = serde_norway::from_str::<PluginConfig>("permissions:\n  sockets: true\n")
             .unwrap_err()
             .to_string();
         assert!(error.contains("sockets"), "{error}");

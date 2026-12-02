@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use serde_yaml::{Mapping, Value as YamlValue};
+use serde_norway::{Mapping, Value as YamlValue};
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -81,7 +81,7 @@ fn imported_config_format(path: &Path) -> Result<ConfigFormat> {
     }
 
     let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-    if serde_yaml::from_str::<YamlValue>(&text).is_ok_and(|value| imported_yaml_shape(&value)) {
+    if serde_norway::from_str::<YamlValue>(&text).is_ok_and(|value| imported_yaml_shape(&value)) {
         return Ok(ConfigFormat::Yaml);
     }
     if toml::from_str::<toml::Value>(&text)
@@ -226,7 +226,7 @@ pub fn load_config_with_options(
 /// filesystem base directory and must not cause implicit filesystem or network
 /// access.
 pub fn load_inline_config(text: &str, known_rule_types: BTreeSet<String>) -> Result<LoadedConfig> {
-    let document = serde_yaml::from_str::<ConfigDocument>(text)
+    let document = serde_norway::from_str::<ConfigDocument>(text)
         .or_else(|yaml_error| {
             toml::from_str::<ConfigDocument>(text).map_err(|toml_error| {
                 anyhow!(
@@ -614,7 +614,7 @@ fn load_yaml(path: &Path, options: &ConfigLoadOptions) -> Result<LoadedConfig> {
     collect_yaml_sources(path, &mut stack, &mut sources, &mut context);
     stack.clear();
     let value = load_yaml_value(path, &mut stack, &mut sources, &mut context)?;
-    let mut document = serde_yaml::from_value(value)
+    let mut document = serde_norway::from_value(value)
         .with_context(|| format!("invalid YAML config {}", path.display()))?;
     expand_group_imports(path, &mut document, &mut context, &mut sources)?;
     let root = normalize_path(path)?;
@@ -769,7 +769,7 @@ fn load_raw_document(path: &Path) -> Result<ConfigDocument> {
     let text = fs::read_to_string(path)
         .with_context(|| format!("read group import {}", path.display()))?;
     match imported_config_format(path)? {
-        ConfigFormat::Yaml => serde_yaml::from_str(&text)
+        ConfigFormat::Yaml => serde_norway::from_str(&text)
             .with_context(|| format!("parse group import YAML {}", path.display())),
         ConfigFormat::Toml => toml::from_str(&text)
             .with_context(|| format!("parse group import TOML {}", path.display())),
@@ -832,7 +832,7 @@ fn load_yaml_value(
     sources.insert(path.clone());
     let text = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
     let value: YamlValue =
-        serde_yaml::from_str(&text).with_context(|| format!("parse YAML {}", path.display()))?;
+        serde_norway::from_str(&text).with_context(|| format!("parse YAML {}", path.display()))?;
     if stack.len() == 1 {
         context.import_refresh_interval = extract_import_refresh_interval(&value);
         context.shell_policy = extract_yaml_shell_policy(&value)?;
@@ -866,7 +866,7 @@ fn collect_yaml_sources(
         stack.pop_back();
         return;
     };
-    let Ok(value) = serde_yaml::from_str::<YamlValue>(&text) else {
+    let Ok(value) = serde_norway::from_str::<YamlValue>(&text) else {
         stack.pop_back();
         return;
     };
@@ -973,7 +973,7 @@ fn expand_mapping(
         if let Some(overlay) = context.rule_import_group_overlays.get(&path).cloned() {
             apply_import_group_overlay(&mut rules, &path, &overlay, &mut context.warnings);
         }
-        return serde_yaml::to_value(rules).context("serialize imported rules");
+        return serde_norway::to_value(rules).context("serialize imported rules");
     }
     if mapping_has_legacy_include(&mapping) {
         bail!("YAML `include` is unsupported; use `import: path-or-url` instead");
@@ -1026,7 +1026,7 @@ fn extract_yaml_shell_policy(value: &YamlValue) -> Result<ShellConfig> {
         .and_then(YamlValue::as_mapping)
         .and_then(|config| config.get(YamlValue::String("shell".to_string())))
         .cloned()
-        .map(serde_yaml::from_value)
+        .map(serde_norway::from_value)
         .transpose()
         .context("invalid config.shell")
         .map(|policy| policy.unwrap_or_default())
@@ -1102,7 +1102,7 @@ fn merge_ignore_imported_groups(
 }
 
 fn mapping_import_directive(mapping: &Mapping) -> Option<ImportDirective> {
-    let rule: ImportRule = serde_yaml::from_value(YamlValue::Mapping(mapping.clone())).ok()?;
+    let rule: ImportRule = serde_norway::from_value(YamlValue::Mapping(mapping.clone())).ok()?;
     Some(match rule.import {
         ImportValue::Short(source) => ImportDirective {
             source,
@@ -1835,7 +1835,7 @@ fn load_imported_rules_by_format(
         ConfigFormat::Yaml => {
             let included = load_yaml_value(path, stack, sources, context)?;
             let value = unwrap_imported_yaml(included)?;
-            Ok(serde_yaml::from_value(value)
+            Ok(serde_norway::from_value(value)
                 .with_context(|| format!("invalid imported YAML rules {}", path.display()))?)
         }
         ConfigFormat::Toml => Ok(load_toml_document(path, stack, sources, context)?.rules),
