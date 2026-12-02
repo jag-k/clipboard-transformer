@@ -108,6 +108,9 @@ pub struct ConfigReloader {
     last_document_fingerprint: [u8; 32],
     last_source_contents_fingerprint: [u8; 32],
     import_refresh_interval: u64,
+    /// `config.auto_reload`: when false, change events and scheduled URL
+    /// refreshes are ignored; explicit reload requests still apply.
+    auto_reload: bool,
     last_load_metadata_fingerprint: [u8; 32],
     last_plugin_modules: BTreeMap<PathBuf, u64>,
     last_environment_revision: u64,
@@ -129,6 +132,7 @@ pub struct ConfigReloaderState {
     pub watched_sources: BTreeSet<PathBuf>,
     pub remote_imports: BTreeMap<String, PathBuf>,
     pub import_refresh_interval: u64,
+    pub auto_reload: bool,
     pub document_fingerprint: [u8; 32],
     pub load_metadata_fingerprint: [u8; 32],
 }
@@ -172,6 +176,7 @@ impl ConfigReloader {
             watched_sources,
             remote_imports,
             import_refresh_interval,
+            auto_reload,
             document_fingerprint: last_document_fingerprint,
             load_metadata_fingerprint: last_load_metadata_fingerprint,
         } = state;
@@ -267,6 +272,7 @@ impl ConfigReloader {
             plugins_dir,
             plugins_dir_watched,
             import_refresh_interval,
+            auto_reload,
             last_document_fingerprint,
             last_source_contents_fingerprint,
             last_load_metadata_fingerprint,
@@ -305,7 +311,7 @@ impl ConfigReloader {
         }
         // Refresh the debounce window on every event so a save sequence
         // longer than the debounce doesn't trigger a reload mid-write.
-        if saw_event {
+        if saw_event && self.auto_reload {
             self.pending_since = Some(Instant::now());
             self.pending_force_reload |= force_reload;
         }
@@ -366,7 +372,8 @@ impl ConfigReloader {
             .pending_since
             .and_then(|pending| pending.checked_add(RELOAD_DEBOUNCE));
         let interval = Duration::from_secs(self.import_refresh_interval);
-        let url_refresh = (!self.remote_imports.is_empty()
+        let url_refresh = (self.auto_reload
+            && !self.remote_imports.is_empty()
             && !interval.is_zero()
             && self.load_options.refresh_url_imports)
             .then(|| self.last_url_check.checked_add(interval))
@@ -532,6 +539,7 @@ impl ConfigReloader {
         self.retry_plugins_watch();
         self.remote_imports = loaded.remote_imports.clone();
         self.import_refresh_interval = loaded.document.config.import_refresh_interval;
+        self.auto_reload = loaded.document.config.auto_reload;
         self.last_document_fingerprint = document_fingerprint;
         self.last_source_contents_fingerprint = source_fingerprint;
         self.last_load_metadata_fingerprint = load_metadata_fingerprint;
@@ -571,7 +579,8 @@ impl ConfigReloader {
 
     fn url_refresh_due(&self) -> bool {
         let interval = Duration::from_secs(self.import_refresh_interval);
-        !self.remote_imports.is_empty()
+        self.auto_reload
+            && !self.remote_imports.is_empty()
             && !interval.is_zero()
             && self.load_options.refresh_url_imports
             && self.last_url_check.elapsed() >= interval
@@ -899,6 +908,7 @@ mod tests {
                 watched_sources: loaded.sources,
                 remote_imports: loaded.remote_imports,
                 import_refresh_interval: 0,
+                auto_reload: true,
                 document_fingerprint: config_fingerprint(&loaded.document).unwrap(),
                 load_metadata_fingerprint: load_metadata_fingerprint(
                     &loaded.warnings,
@@ -931,6 +941,71 @@ mod tests {
         let debounce = reloader.next_deadline().expect("debounce deadline");
         assert!(debounce > Instant::now());
         assert!(debounce <= Instant::now() + RELOAD_DEBOUNCE);
+    }
+
+    #[test]
+    fn disabled_auto_reload_ignores_changes_but_applies_explicit_reloads() {
+        let temp = tempfile::tempdir().unwrap();
+        let config_path = temp.path().join("config.yaml");
+        let initial = "config:\n  auto_reload: false\n  import_refresh_interval: 0\nrules: []\n";
+        fs::write(&config_path, initial).unwrap();
+        let options = ConfigLoadOptions {
+            state_dir: Some(temp.path().join("state")),
+            refresh_url_imports: true,
+            ..ConfigLoadOptions::default()
+        };
+        fs::create_dir_all(options.state_dir.as_ref().unwrap()).unwrap();
+        let loaded = load_config_with_options(&config_path, options.clone()).unwrap();
+        assert!(!loaded.document.config.auto_reload);
+        let wake_count = Arc::new(AtomicUsize::new(0));
+        let callback_count = Arc::clone(&wake_count);
+        let mut reloader = ConfigReloader::new(
+            config_path.clone(),
+            ConfigReloaderState {
+                watched_sources: loaded.sources,
+                remote_imports: loaded.remote_imports,
+                import_refresh_interval: 0,
+                auto_reload: loaded.document.config.auto_reload,
+                document_fingerprint: config_fingerprint(&loaded.document).unwrap(),
+                load_metadata_fingerprint: load_metadata_fingerprint(
+                    &loaded.warnings,
+                    &loaded.rule_sources,
+                )
+                .unwrap(),
+            },
+            options,
+            ConfigReloaderHost {
+                plugins_dir: None,
+                wake: Some(Arc::new(move || {
+                    callback_count.fetch_add(1, Ordering::Release);
+                })),
+            },
+        )
+        .unwrap();
+
+        fs::write(
+            &config_path,
+            "config:\n  auto_reload: false\n  import_refresh_interval: 0\n  persist_last_clipboard: true\nrules: []\n",
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while wake_count.load(Ordering::Acquire) == 0 {
+            assert!(Instant::now() < deadline, "watcher did not wake the host");
+            std::thread::yield_now();
+        }
+
+        assert!(reloader.poll().unwrap().is_none());
+        assert!(
+            reloader.next_deadline().is_none(),
+            "no debounce is scheduled"
+        );
+
+        match reloader.reload().unwrap() {
+            Some(ReloadOutcome::Applied { config, .. }) => {
+                assert!(config.config.persist_last_clipboard);
+            }
+            _ => panic!("an explicit reload applies the change"),
+        }
     }
 
     #[test]
@@ -1009,6 +1084,7 @@ mod tests {
                 watched_sources: loaded.sources,
                 remote_imports: loaded.remote_imports,
                 import_refresh_interval: 1,
+                auto_reload: true,
                 document_fingerprint,
                 load_metadata_fingerprint: metadata_fingerprint,
             },

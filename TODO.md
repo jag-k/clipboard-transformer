@@ -25,9 +25,6 @@ release notes rather than this file.
   authorization prompt and lock/revocation behavior of the packaged binary,
   desktop reload coverage, and a size and startup RSS measurement against a
   build without the `onepassword` feature.
-- [ ] Add a configuration option to disable automatic config hot reload,
-  including filesystem watches and periodic import polling, while keeping
-  explicit manual reload available.
 - [ ] Design explicit authored, validated, and compiled rule representations
   before exposing a stable inspection or editor API. Preserve import source
   locations and do not retain duplicate trees in the desktop process without a

@@ -228,6 +228,7 @@ pub fn run() -> Result<()> {
     let watched_sources = std::mem::take(&mut loaded.sources);
     let remote_imports = std::mem::take(&mut loaded.remote_imports);
     let import_refresh_interval = loaded.document.config.import_refresh_interval;
+    let auto_reload = loaded.document.config.auto_reload;
     // Built by the loader before `document.rules` was moved into the engine;
     // the agent can no longer derive it from the emptied document.
     let group_policy = std::mem::take(&mut loaded.group_policy);
@@ -238,6 +239,7 @@ pub fn run() -> Result<()> {
             watched_sources,
             remote_imports,
             import_refresh_interval,
+            auto_reload,
             document_fingerprint,
             load_metadata_fingerprint,
         },

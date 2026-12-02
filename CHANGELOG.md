@@ -21,6 +21,9 @@ The format is based on [Keep a Changelog], and this project follows
   account in `config.onepassword`. No `op` CLI or token is needed; 1Password
   asks you once to allow Clipboard Transformer. Not available in the Flatpak
   build.
+- **Config:** `config.auto_reload: false` stops the desktop app from reloading
+  on file changes and from refreshing URL imports on schedule; tray **Reload**
+  and `plugin reload` still apply changes.
 - **Secrets in the config:** A complete string value in your YAML or TOML,
   including plugin settings, may be a `secret://os/` or `op://` reference.
   Files from URL imports never resolve references, and `rules view` shows

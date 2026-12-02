@@ -29,6 +29,10 @@ pub struct AppConfig {
     pub app_mode: Option<AppMode>,
     /// URL import refresh interval in seconds. Set to 0 to never download URL imports.
     pub import_refresh_interval: u64,
+    /// Reload automatically when the config, its imports, `.env`, or plugins
+    /// change, and refresh URL imports on schedule. When false, only an
+    /// explicit Reload applies changes.
+    pub auto_reload: bool,
     /// Explicit editor command and argument templates used by Edit rule.
     pub editor: Option<EditorConfig>,
     /// Host-owned authorization for native shell rule providers.
@@ -124,6 +128,7 @@ impl Default for AppConfig {
             apps: Vec::new(),
             app_mode: None,
             import_refresh_interval: 600,
+            auto_reload: true,
             editor: None,
             shell: ShellConfig::default(),
             onepassword: None,

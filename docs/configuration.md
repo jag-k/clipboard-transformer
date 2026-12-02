@@ -89,6 +89,8 @@ Prefer `clipboard-transformer paths` over hard-coding platform locations.
 | `notifications.double_copy_ignored` | `true` | Notify when a double copy bypasses rules. |
 | `notifications.plugin_attention` | `true` | Notify when plugins require attention. |
 | `import_refresh_interval` | `600` | Remote-import refresh interval. `0` uses cache only. |
+| `auto_reload` | `true` | Reload when the config, imports, `.env`, or plugins change, and refresh URL imports on schedule. `false` applies changes only on an explicit **Reload** or `plugin reload`. |
+| `onepassword` | unset | 1Password `account` and optional `environment`; see [Secrets](#1password). |
 | `apps` | `[]` | Global source-application filter. |
 | `app_mode` | unset | `blacklist` or `whitelist`; required when `apps` is non-empty. |
 | `editor` | unset | Command and arguments used by **Edit rule**. |
@@ -204,8 +206,9 @@ as disabled.
 ## Environment
 
 An optional `.env` beside the active config is loaded on every platform and
-hot-reloaded by the desktop app. Existing process values win over `.env`, and
-`.env` wins over a configured [1Password Environment](#1password).
+hot-reloaded by the desktop app unless `auto_reload` is `false`. Existing
+process values win over `.env`, and `.env` wins over a configured
+[1Password Environment](#1password).
 Unix GUI launches first sample the default shell as a non-interactive login
 shell, then overlay `.env`, then the original GUI environment. `PATH` is the
 exception: the login shell's `PATH` comes first and GUI entries it lacks
