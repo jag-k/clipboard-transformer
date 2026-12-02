@@ -56,7 +56,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          all='["ubuntu-22.04","macos-14","windows-2025"]'
+          all='["ubuntu-22.04","macos-15","windows-2025"]'
           if [[ "${EVENT}" != "pull_request" ]]; then
             echo "os=${all}" >> "${GITHUB_OUTPUT}"
             echo "windows-packaging=true" >> "${GITHUB_OUTPUT}"
