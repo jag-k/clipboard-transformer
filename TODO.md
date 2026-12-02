@@ -34,6 +34,22 @@ release notes rather than this file.
   before exposing a stable inspection or editor API. Preserve import source
   locations and do not retain duplicate trees in the desktop process without a
   measured need.
+- [ ] Give undo its own, smaller in-memory budget. `UndoState` keeps both the
+  previous and the transformed `ClipboardItem` resident for every retained
+  history entry, and today it is bounded only by `max_history_bytes`
+  (512 MiB by default) with `max_item_bytes` at 100 MiB, so a few large rich
+  copies can hold hundreds of megabytes in a tray process. Keep the on-disk
+  history budget as is; either cap resident undo payloads separately or load
+  them from the history file on demand.
+- [ ] Run the rule-reload RSS probe (`just probe-rule-reload-memory`,
+  `crates/runtime/tests/rules_memory.rs`) on a schedule in CI with a fixed
+  growth allowance. It is `#[ignore]`d and manual today, so a hot-reload
+  memory regression has no automatic signal.
+- [ ] Remove the production-unused `menu_source()` helper from
+  `crates/runtime/src/platform/tray.rs` (only its own tests call it; the app
+  uses `TrayStateHandle::source`), and replace the
+  `#[path = "tray_model.rs"] mod model;` indirection with an ordinary module
+  layout.
 
 ## Future work
 
