@@ -728,7 +728,7 @@ fn print_watch_item(
     match format {
         WatchFormat::Jsonl => {
             let mut event = serde_json::json!({
-                "observed_at": chrono::Utc::now().to_rfc3339(),
+                "observed_at": rfc3339(jiff::Timestamp::now()),
                 "change_count": change_count,
             });
             let object = event.as_object_mut().expect("JSON object");
@@ -1172,16 +1172,24 @@ fn insert_non_empty(
     }
 }
 
+/// Formats a UTC instant as RFC 3339 with an explicit `+00:00` offset, the
+/// layout `observed_at` has always used in plain and JSON output.
+fn rfc3339(timestamp: jiff::Timestamp) -> String {
+    timestamp
+        .display_with_offset(jiff::tz::Offset::UTC)
+        .to_string()
+}
+
 fn inspect_clipboard() -> Result<()> {
     let paths = ConfigPaths::resolve()?;
     let snapshot_path = paths.state_dir.join("last-clipboard.cbor");
     match ct_runtime::state::LastClipboardSnapshot::load(&snapshot_path) {
         Ok(Some(snapshot)) => {
-            let observed_at = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(
-                snapshot.observed_at_unix_ms as i64,
-            )
-            .map(|value| value.to_rfc3339())
-            .unwrap_or_else(|| snapshot.observed_at_unix_ms.to_string());
+            let observed_at = i64::try_from(snapshot.observed_at_unix_ms)
+                .ok()
+                .and_then(|millis| jiff::Timestamp::from_millisecond(millis).ok())
+                .map(rfc3339)
+                .unwrap_or_else(|| snapshot.observed_at_unix_ms.to_string());
             println!("snapshot=stored");
             print_clipboard_item(
                 &snapshot.item,
@@ -1205,7 +1213,7 @@ fn inspect_clipboard() -> Result<()> {
 
     {
         let change_count = clipboard.change_count()?;
-        let observed_at = chrono::Utc::now().to_rfc3339();
+        let observed_at = rfc3339(jiff::Timestamp::now());
         let Some(item) = clipboard.read()? else {
             println!("snapshot=live");
             println!("observed_at={observed_at}");
@@ -2019,6 +2027,14 @@ fn home_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observed_at_keeps_an_explicit_utc_offset() {
+        let whole = jiff::Timestamp::from_millisecond(1_764_000_000_000).unwrap();
+        assert_eq!(rfc3339(whole), "2025-11-24T16:00:00+00:00");
+        let fractional = jiff::Timestamp::from_millisecond(1_764_000_000_123).unwrap();
+        assert_eq!(rfc3339(fractional), "2025-11-24T16:00:00.123+00:00");
+    }
 
     #[test]
     fn desktop_run_is_not_a_cli_command() {

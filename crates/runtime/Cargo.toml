@@ -19,7 +19,6 @@ release = true
 anyhow.workspace = true
 base64.workspace = true
 auto-launch = { version = "0.6", optional = true }
-chrono.workspace = true
 ciborium = "0.2"
 ct-core.workspace = true
 ct-clipboard = { workspace = true, features = ["native"] }
