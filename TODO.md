@@ -60,6 +60,11 @@ release notes rather than this file.
 - [ ] Add host-managed plugin authentication in a future Plugin API revision.
   The accepted boundary is summarized in
   `.agents/plans/plugin-authentication.md`.
+- [ ] Turn `crates/i18n` into real localization. It currently detects the
+  locale and localizes only time formatting through `timeago` and `chrono`;
+  tray labels, notification text, and `pluralize_rules` are still English-only.
+  Add message catalogs with proper plural rules so every user-visible string
+  in the tray and notifications goes through it.
 - [ ] Prototype a browser/WebExtension host for the portable core. Keep
   clipboard events, persistence, networking, and plugin execution honest about
   browser capability boundaries.
