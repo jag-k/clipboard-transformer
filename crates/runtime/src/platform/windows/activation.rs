@@ -12,9 +12,7 @@ use windows::Win32::System::Com::{
     CoInitializeEx, CoRegisterClassObject, CoRevokeClassObject, CoUninitialize, IClassFactory,
     IClassFactory_Impl, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, REGCLS_MULTIPLEUSE,
 };
-use windows_core::{
-    Error as WindowsError, IUnknown, IUnknown_Vtbl, Interface, Ref, BOOL, GUID, HRESULT, PCWSTR,
-};
+use windows_core::{Error as WindowsError, IUnknown, Interface, Ref, BOOL, GUID, HRESULT, PCWSTR};
 
 use crate::app::AppCommand;
 use crate::logging;
