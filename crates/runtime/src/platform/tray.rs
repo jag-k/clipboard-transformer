@@ -6,8 +6,8 @@ use uuid::Uuid;
 use crate::config::ConfigWarning;
 pub use crate::platform::autostart::AutostartStatus;
 
-#[path = "tray_model.rs"]
 mod model;
+
 pub use ct_tray::{
     accelerator_model, AcceleratorKey, AcceleratorModel, MenuAccelerator, NoSubtitle, TrayIcon,
     TrayLabel, TrayLabelBuilder, TrayPlatform, TrayText, WithSubtitle,
@@ -32,14 +32,6 @@ pub use ct_tray::{TrayMenu, TrayMenuEntry, TrayMenuItem};
 /// eagerly would either drift until the next host update or require a refresh
 /// timer that closes an open menu.
 pub use ct_tray::TrayMenuSource;
-
-/// Builds a self-contained menu source by taking ownership of `snapshot`.
-///
-/// Prefer [`TrayStateHandle`]: a source built this way is frozen to one
-/// snapshot, so keeping it current would require republishing on a timer.
-pub fn menu_source(snapshot: TraySnapshot) -> TrayMenuSource {
-    Box::new(move || build_menu_model(&snapshot))
-}
 
 /// Tray-visible application state, shared between `Agent` and the menu source.
 ///
@@ -276,18 +268,18 @@ mod tests {
     /// thread, so a source that captured non-`Send` state would not compile
     /// there. Assert it here, where every platform's test run sees it.
     #[test]
-    fn a_menu_source_built_from_a_snapshot_is_send() {
+    fn a_state_handle_menu_source_is_send() {
         fn assert_send<T: Send>(_: T) {}
 
-        assert_send(menu_source(snapshot_with_warnings(Vec::new())));
+        assert_send(TrayStateHandle::new(snapshot_with_warnings(Vec::new())).source());
     }
 
-    /// The source owns its snapshot, so it never borrows application state.
+    /// The source shares the handle's state, so it never borrows the handle.
     #[test]
-    fn a_menu_source_outlives_the_snapshot_it_was_built_from() {
+    fn a_menu_source_outlives_its_state_handle() {
         let source = {
-            let snapshot = snapshot_with_warnings(Vec::new());
-            menu_source(snapshot)
+            let handle = TrayStateHandle::new(snapshot_with_warnings(Vec::new()));
+            handle.source()
         };
 
         let menu = source();

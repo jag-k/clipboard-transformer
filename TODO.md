@@ -46,11 +46,6 @@ release notes rather than this file.
 - [ ] Move to zbus 6 and ashpd 0.14 once ksni, the Linux tray backend,
   depends on zbus 6, then drop the RUSTSEC-2026-0370, -0371, and -0372 ignores
   in `deny.toml`. Upgrading before ksni only adds a second zbus.
-- [ ] Remove the production-unused `menu_source()` helper from
-  `crates/runtime/src/platform/tray.rs` (only its own tests call it; the app
-  uses `TrayStateHandle::source`), and replace the
-  `#[path = "tray_model.rs"] mod model;` indirection with an ordinary module
-  layout.
 
 ## Future work
 
