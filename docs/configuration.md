@@ -207,7 +207,10 @@ An optional `.env` beside the active config is loaded on every platform and
 hot-reloaded by the desktop app. Existing process values win over `.env`, and
 `.env` wins over a configured [1Password Environment](#1password).
 Unix GUI launches first sample the default shell as a non-interactive login
-shell, then overlay `.env`, then the original GUI environment.
+shell, then overlay `.env`, then the original GUI environment. `PATH` is the
+exception: the login shell's `PATH` comes first and GUI entries it lacks
+follow, so editors and shell-rule tools installed outside system directories,
+such as `/usr/local/bin` or Homebrew, are found.
 
 Use `.env` for plugin settings such as `${GITLAB_TOKEN}`. Do not commit secrets.
 

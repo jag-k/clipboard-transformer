@@ -117,6 +117,7 @@ mod unix {
     const MAX_PASSWD_BUFFER_BYTES: usize = 1024 * 1024;
 
     static GUI_ENVIRONMENT: OnceLock<RwLock<GuiEnvironment>> = OnceLock::new();
+    const PATH: &str = "PATH";
 
     #[derive(Debug)]
     struct GuiEnvironment {
@@ -162,7 +163,10 @@ mod unix {
 
         let imported = effective
             .iter()
-            .filter(|(name, _)| !original_process.contains_key(*name))
+            .filter(|(name, value)| {
+                original_process.get(*name) != Some(*value)
+                    && (!original_process.contains_key(*name) || name.as_os_str() == PATH)
+            })
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect::<Vec<_>>();
 
@@ -247,6 +251,7 @@ mod unix {
             environment
                 .original_process
                 .iter()
+                .filter(|(name, _)| name.as_os_str() != PATH)
                 .map(|(name, value)| (name.clone(), value.clone())),
         );
         Some(effective)
@@ -258,22 +263,51 @@ mod unix {
         dotenv: &'a BTreeMap<OsString, OsString>,
         login: &'a BTreeMap<OsString, OsString>,
     ) -> Option<&'a OsString> {
+        // The effective login-shell layer already holds the merged PATH.
         process
             .get(name)
+            .filter(|_| name != PATH)
             .or_else(|| dotenv.get(name))
             .or_else(|| login.get(name))
     }
 
+    /// GUI process values win over login-shell values, except `PATH`.
     fn merge_environment(
         mut lower_priority: BTreeMap<OsString, OsString>,
         process: &BTreeMap<OsString, OsString>,
     ) -> BTreeMap<OsString, OsString> {
+        let path = merge_path(
+            lower_priority.get(OsStr::new(PATH)),
+            process.get(OsStr::new(PATH)),
+        );
         lower_priority.extend(
             process
                 .iter()
                 .map(|(name, value)| (name.clone(), value.clone())),
         );
+        if let Some(path) = path {
+            lower_priority.insert(OsString::from(PATH), path);
+        }
         lower_priority
+    }
+
+    /// launchd and display managers start GUI apps with a fixed minimal
+    /// `PATH` such as `/usr/bin:/bin:/usr/sbin:/sbin`, so letting it win would
+    /// hide every tool the user installed. The login shell's entries lead, and
+    /// GUI entries it lacks follow in their order.
+    fn merge_path(login: Option<&OsString>, gui: Option<&OsString>) -> Option<OsString> {
+        let Some(login) = login.filter(|login| !login.is_empty()) else {
+            return gui.cloned();
+        };
+        let mut entries = std::env::split_paths(login).collect::<Vec<_>>();
+        for entry in gui.map(std::env::split_paths).into_iter().flatten() {
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+        std::env::join_paths(entries)
+            .ok()
+            .or_else(|| Some(login.clone()))
     }
 
     fn default_login_shell(process: &BTreeMap<OsString, OsString>) -> Result<PathBuf> {
@@ -568,6 +602,39 @@ mod unix {
             assert_eq!(merged.get(OsStr::new("LOGIN_ONLY")), Some(&"login".into()));
             assert_eq!(merged.get(OsStr::new("GUI_ONLY")), Some(&"gui".into()));
             assert_eq!(merged.get(OsStr::new("BOTH")), Some(&"gui".into()));
+        }
+
+        #[test]
+        fn login_shell_path_leads_and_keeps_missing_gui_entries() {
+            let merged = merge_environment(
+                os_map(&[("PATH", "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin")]),
+                &os_map(&[("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")]),
+            );
+            assert_eq!(
+                merged.get(OsStr::new("PATH")),
+                Some(&"/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin".into())
+            );
+            let gui_only =
+                merge_environment(BTreeMap::new(), &os_map(&[("PATH", "/usr/bin:/bin")]));
+            assert_eq!(
+                gui_only.get(OsStr::new("PATH")),
+                Some(&"/usr/bin:/bin".into())
+            );
+        }
+
+        #[test]
+        fn merged_path_is_not_overridden_by_the_gui_layer() {
+            let process = os_map(&[("PATH", "/usr/bin")]);
+            let login = os_map(&[("PATH", "/usr/local/bin:/usr/bin")]);
+            assert_eq!(
+                layered_value(OsStr::new("PATH"), &process, &BTreeMap::new(), &login),
+                Some(&"/usr/local/bin:/usr/bin".into())
+            );
+            let dotenv = os_map(&[("PATH", "/custom")]);
+            assert_eq!(
+                layered_value(OsStr::new("PATH"), &process, &dotenv, &login),
+                Some(&"/custom".into())
+            );
         }
 
         #[test]

@@ -1290,6 +1290,19 @@ where
         })
     }
 
+    /// Tells the user that opening the editor or config failed. The tray
+    /// action has no other way to report it.
+    pub fn deliver_open_failure(&mut self, error: &anyhow::Error) {
+        logging::event(format!("open config failed: {error:#}"));
+        self.deliver_startup_best_effort(StartupNotification {
+            notification_id: "clipboard-transformer-open-failed".to_string(),
+            title: "Clipboard Transformer could not open the config".to_string(),
+            body: format!("{error:#}"),
+            edit_target: None,
+            reload_request_path: None,
+        });
+    }
+
     fn deliver_startup_best_effort(&mut self, notification: StartupNotification) {
         if let Err(error) = self.notifications.deliver_startup(notification) {
             logging::event(format!("notification delivery failed: {error:#}"));

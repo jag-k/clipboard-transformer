@@ -216,7 +216,7 @@ where
                         target.line,
                         editor.as_ref(),
                     ) {
-                        crate::logging::event(format!("open config failed: {error:#}"));
+                        self.agent.deliver_open_failure(&error);
                     }
                 }
                 AppEffect::ReloadConfig => {
@@ -233,7 +233,7 @@ where
                 }
                 AppEffect::OpenConfig(path) => {
                     if let Err(error) = crate::platform::open::open_config(&path) {
-                        crate::logging::event(format!("open config failed: {error:#}"));
+                        self.agent.deliver_open_failure(&error);
                     }
                 }
                 AppEffect::RevealConfig(path) => {

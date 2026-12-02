@@ -40,6 +40,11 @@ The format is based on [Keep a Changelog], and this project follows
 
 ### Fixed
 
+- **Desktop:** On macOS and Linux GUI launches, the login shell's `PATH` now
+  comes before the minimal `PATH` the desktop session provides, so an editor
+  or shell-rule tool in `/usr/local/bin` or Homebrew is found. **Edit rule**
+  and **Open config** failures now show a notification instead of only being
+  logged.
 - **Plugins:** Update the plugin runtime past RUSTSEC-2026-0482, where a path
   ending in a slash could follow a symlink out of a sandboxed directory.
 - **Tray/macOS:** Keep menu action icons visible on macOS 27, which hides
