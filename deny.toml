@@ -20,7 +20,18 @@ targets = [
 version = 2
 yanked = "deny"
 # Every entry needs a reason and must be re-checked, not inherited forever.
-ignore = []
+ignore = [
+  # chrono is soft-deprecated. Only `ct_i18n::absolute_time` still uses it,
+  # for locale-aware `%c` formatting that jiff does not provide. Remove this
+  # when real localization (TODO.md) moves that formatting to ICU4X.
+  { id = "RUSTSEC-2026-0543", reason = "chrono kept for localized absolute time until the i18n rework" },
+  # zbus 6 merged these crates into zbus itself. ksni, the Linux tray, still
+  # depends on zbus 5, so moving our own code to zbus 6 would add a second
+  # zbus without removing them. Re-check when ksni moves to zbus 6.
+  { id = "RUSTSEC-2026-0370", reason = "zbus 5 family; moving to zbus 6 is blocked by ksni" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus 5 family; moving to zbus 6 is blocked by ksni" },
+  { id = "RUSTSEC-2026-0372", reason = "zbus 5 family; moving to zbus 6 is blocked by ksni" },
+]
 
 [licenses]
 version = 2

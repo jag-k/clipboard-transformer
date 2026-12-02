@@ -45,6 +45,9 @@ release notes rather than this file.
   `crates/runtime/tests/rules_memory.rs`) on a schedule in CI with a fixed
   growth allowance. It is `#[ignore]`d and manual today, so a hot-reload
   memory regression has no automatic signal.
+- [ ] Move to zbus 6 and ashpd 0.14 once ksni, the Linux tray backend,
+  depends on zbus 6, then drop the RUSTSEC-2026-0370, -0371, and -0372 ignores
+  in `deny.toml`. Upgrading before ksni only adds a second zbus.
 - [ ] Remove the production-unused `menu_source()` helper from
   `crates/runtime/src/platform/tray.rs` (only its own tests call it; the app
   uses `TrayStateHandle::source`), and replace the
@@ -64,7 +67,9 @@ release notes rather than this file.
   locale and localizes only time formatting through `timeago` and `chrono`;
   tray labels, notification text, and `pluralize_rules` are still English-only.
   Add message catalogs with proper plural rules so every user-visible string
-  in the tray and notifications goes through it.
+  in the tray and notifications goes through it. Move the locale-aware
+  absolute time in `ct_i18n::absolute_time` from chrono to ICU4X at the same
+  time, then drop chrono and its RUSTSEC-2026-0543 ignore in `deny.toml`.
 - [ ] Prototype a browser/WebExtension host for the portable core. Keep
   clipboard events, persistence, networking, and plugin execution honest about
   browser capability boundaries.
