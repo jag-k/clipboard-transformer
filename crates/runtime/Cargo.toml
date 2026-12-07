@@ -62,7 +62,7 @@ libc = "0.2"
 apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "notification", "open_uri"], optional = true }
+ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "notification", "open_uri"], optional = true }
 futures-lite = { version = "2.6", optional = true }
 futures-util = { version = "0.3", optional = true }
 zbus = { version = "5.18", default-features = false, features = ["async-io", "blocking-api"] }
