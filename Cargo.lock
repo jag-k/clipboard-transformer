@@ -1072,7 +1072,7 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "serde_norway",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "shlex",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
