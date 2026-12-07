@@ -33,7 +33,7 @@ extism = "1.41"
 extism-manifest = "1.41"
 fd-lock = "4.0.4"
 glob = "0.3"
-libloading = { version = "0.8", optional = true }
+libloading = { version = "0.9", optional = true }
 keyring-core = "1.1"
 log.workspace = true
 notify = { version = "9.0", optional = true }
